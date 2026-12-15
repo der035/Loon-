@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.1", algorithm = "3";
+  const version = "3.0.2", algorithm = "4";
   const config = typeof $argument === "object" && $argument || {};
   const diagnostics = [];
   let trace, finished = false;
@@ -14,15 +14,16 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
   }
   function deliver(result) {
     const url = "https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events";
-    const token = String(config.telemetryToken || "");
-    if (config.telemetry !== true || !diagnostics.length ||
+    const token = String(config.telemetryToken || "").trim();
+    if ((config.telemetry !== true && config.telemetry !== "true") || !diagnostics.length ||
         !/^[a-f0-9]{64}$/.test(token)) return $done(result);
     let sent = false;
     const finish = () => { if (!sent) { sent = true; $done(result); } };
-    setTimeout(finish, 650);
+    const timeout = typeof $response === "undefined" ? 1000 : 2200;
+    setTimeout(finish, timeout);
     try {
-      $httpClient.post({url, timeout:650, "auto-redirect":false, "auto-cookie":false, insecure:false,
-        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0", Authorization:"Bearer "+token},
+      $httpClient.post({url, timeout, "auto-redirect":false, "auto-cookie":false, insecure:false,
+        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.2", Authorization:"Bearer "+token},
         body:JSON.stringify(diagnostics)}, finish);
     } catch (_) { finish(); }
   }
@@ -48,7 +49,9 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     const gate = "yt.loon.v1.429";
     const response = typeof $response !== "undefined" && $response;
     const status = response ? Number(response.status) || 0 : 0;
-    const format = (field("fmt") || field("format")) === "srv3" ? "srv3" : "other";
+    const srv3 = (field("fmt") || field("format")) === "srv3" ||
+      (response && typeof response.body === "string" && /<timedtext\s[^>]*format=["']3["']/.test(response.body));
+    const format = srv3 ? "srv3" : "other";
     const age = Date.now() - Number($persistentStore.read(gate) || 0);
     const armed = age >= 0 && age < 86400000;
     const auto = config.autoTranslate === true;
@@ -88,7 +91,10 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     let token = raw && JSON.parse(raw);
     if (raw && !$persistentStore.write(null,key)) return end();
     if (!token || token.expiresAt < Date.now()) {
-      if (!auto || format !== "srv3") return end();
+      if (!auto || format !== "srv3") {
+        if (auto) record("caption",{actual:"original",reason:"unsupported"});
+        return end();
+      }
       const sourceLang = field("lang") || "auto";
       if (!/^[a-zA-Z0-9-]{2,20}$/.test(sourceLang) ||
           /^(?:zh|zh-CN|zh-Hans|zh-SG)$/i.test(sourceLang)) return end();
@@ -230,7 +236,7 @@ function groupCues(rows, context) {
   let prev, length = 0;
   for (const row of rows) {
     const gap = prev ? row.start - prev.end : Infinity;
-    const boundary = !context || !prev || row.id !== prev.id+1 ||
+    const boundary = !context || !prev || row.id !== (prev.lastId ?? prev.id)+1 ||
       !(gap >= -500 && gap <= 900) || length+row.text.length > 360 ||
       /[.!?。！？…]["'”’]*$/.test(prev.text) ||
       /^(?:>>|[-–—] |\[|【|♪|[^:]{1,20}: )/.test(row.text) ||
@@ -286,7 +292,7 @@ function google(groups, source, timeout, done) {
       options.headers["Content-Type"]="application/x-www-form-urlencoded; charset=UTF-8";
     }
     send(get?"get":"post",options,(err,res,data)=>{
-      let result = null, usage = {};
+      let result = null;
       if (!err && res && res.status===200) {
         try {
           const output = parseGoogleTranslate(data).trim();
@@ -300,7 +306,7 @@ function google(groups, source, timeout, done) {
       }
       if (!result && !get && body.length<=5000 && !(res && res.status>=300 && res.status<500))
         return request(true);
-      done(result);
+      done(result, result?"none":err?"transport":res && res.status===200?"parse":"http");
     });
   }
   request(false);
@@ -369,16 +375,25 @@ function collapseRollup(rows) {
   for (const row of rows) {
     const prev = segments[segments.length-1];
     if (prev && row.append && row.id === prev.lastId+1 && row.window && row.window === prev.window &&
-        Number.isFinite(row.start) && Number.isFinite(row.end) && row.start > prev.start &&
-        row.start < prev.end && row.end >= prev.end && row.end-prev.start <= 6500 &&
-        !/[.!?。！？]$/.test(prev.text) && row.text.startsWith(prev.text+" ") &&
-        row.text.length <= 105) {
-      prev.text = row.text;
-      prev.end = row.end;
-      prev.lastId = row.id;
-      continue;
+        Number.isFinite(row.start) && Number.isFinite(row.end) && row.start > prev.anchor &&
+        row.start <= prev.end && row.end >= prev.end && row.end-prev.start <= 6500 &&
+        !/[.!?。！？]$/.test(prev.text) && !/^(?:>>|[-–—] |\[|【|♪|[^:]{1,20}: )/.test(row.text)) {
+      const before = prev.text.split(/\s+/);
+      const after = row.text.split(/\s+/);
+      let combined = row.text.startsWith(prev.text+" ") ? row.text : "";
+      for (let n=Math.min(before.length,after.length); !combined && n>=2; n--) {
+        if (before.slice(-n).join(" ") === after.slice(0,n).join(" "))
+          combined = before.concat(after.slice(n)).join(" ");
+      }
+      if (combined && combined.length <= 105) {
+        prev.text = combined;
+        prev.anchor = row.start;
+        prev.end = row.end;
+        prev.lastId = row.id;
+        continue;
+      }
     }
-    segments.push({...row, lastId:row.id});
+    segments.push({...row, lastId:row.id, anchor:row.start});
   }
   segments.forEach((row,index)=>{row.pos=index;});
   return segments;
@@ -398,17 +413,21 @@ function render(xml, rows, opt) {
       xml=xml.replace("</head>",pen(id+1,100,"#FFFFFF")+pen(id+2,opt.styleDiagnostic===true?240:Math.max(0,4*size-300),opt.styleDiagnostic===true?"#FF0000":"#D3D3D3")+"</head>");
     }
   }
-  const map=new Map(rows.map(r=>[r.id,r]));
-  const hidden = new Set();
+  const map=new Map(rows.map(r=>[r.translation ? r.lastId ?? r.id : r.id,r]));
+  const prefixes = new Map();
   for (const row of rows) {
     if (row.translation && row.lastId > row.id) {
-      for (let i=row.id+1; i<=row.lastId; i++) hidden.add(i);
+      for (let i=row.id; i<row.lastId; i++) prefixes.set(i,row.anchor);
     }
   }
   let id=0;
   return xml.replace(/<p\b(?![^>]*\/>)([^>]*?)>([\s\S]*?)<\/p>/g,(original,attrs)=>{
     const cueId=id++;
-    if (hidden.has(cueId)) return "";
+    if (prefixes.has(cueId)) {
+      const time = parseAttrs(attrs);
+      const duration = Math.min(+time.d, prefixes.get(cueId)-Number(time.t));
+      return original.replace(/^(<p\b[^>]*?)\sd="\d+"/, '$1 d="'+duration+'"');
+    }
     const r=map.get(cueId);
     if (!r || !r.translation) return original;
     const a=encodeSubtitleText(r.text), b=encodeSubtitleText(r.translation);
@@ -419,7 +438,11 @@ function render(xml, rows, opt) {
       const first=reverse?b:a, last=reverse?a:b;
       content=en?span(reverse?zh:en,first+br)+span(reverse?en:zh,last):span("",first+br+last);
     }
-    if (r.lastId > r.id) attrs=attrs.replace(/\sd="\d+"/,' d="'+(r.end-r.start)+'"');
+    if (r.lastId > r.id) attrs=attrs.replace(/\sa="1"/,"");
+    if (en && opt.styleDiagnostic===true) {
+      const pen = cueId%2 ? zh : en;
+      attrs=attrs.replace(/\sp=["'][^"']*["']/,"")+pen;
+    }
     return "<p"+attrs+">"+content+"</p>";
   });
 }

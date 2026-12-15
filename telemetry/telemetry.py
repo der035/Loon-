@@ -138,7 +138,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit, since=None):
+def report(command, trace, limit, since=None, version="3.0.2"):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -157,10 +157,10 @@ def report(command, trace, limit, since=None):
         if since is None:
             since = int(time.time()) - 1800
         sql = """SELECT received, data FROM event
-                 WHERE received >= ? AND json_extract(data, '$.version') = '3.0.1'
+                 WHERE received >= ? AND json_extract(data, '$.version') = ?
                  ORDER BY id DESC LIMIT ?"""
         traces = {}
-        for row in reversed(db.execute(sql, (since, limit)).fetchall()):
+        for row in reversed(db.execute(sql, (since, version, limit)).fetchall()):
             event = json.loads(row["data"])
             run = traces.setdefault(event["trace"], {"trace": event["trace"], "events": []})
             event["received"] = row["received"]
@@ -197,6 +197,7 @@ def main():
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
     parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
+    parser.add_argument("--version", default="3.0.2")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":
@@ -207,7 +208,7 @@ def main():
     else:
         if args.command == "trace" and not args.trace:
             parser.error("trace requires an ID")
-        report(args.command, args.trace, args.limit, args.since)
+        report(args.command, args.trace, args.limit, args.since, args.version)
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  for(const o of requests){
    assert.strictEqual(o["auto-redirect"],false);
    if(o.url==="https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events"){
-     assert(o.timeout<=650);
+     assert(o.timeout<=2200);
      assert(!o.body.includes(secret) && !/SECRET|Hello world|https:/.test(o.body));
      assert(JSON.parse(o.body).every(row=>/^[a-f0-9]{32}$/.test(row.trace)));
    }else if(o.url.includes("example.org")){
@@ -97,7 +97,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  }
  assert(!JSON.stringify([out,logs,[...store]]).includes(secret));
  const result=out[0].body;
- if(result && !opt.asrRebuild)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
+ if(result && !opt.asrRebuild && !opt.styleDiagnostic)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
  return {result,requests,peak};
 }
 const inputs=o=>JSON.parse(JSON.parse(o.body).messages[1].content);
@@ -148,7 +148,11 @@ assert.equal(check({...cfg,engine:"ai-strict"},"broken").result,undefined);
 const rollup='<timedtext><body><p t="0" d="1200" w="1"><s>Making</s></p>'+
   '<p t="800" d="2400" a="1" w="1"><s>Making things takes time.</s></p></body></timedtext>';
 const rollupResult=check({...auto,asrRebuild:true},"ok",rollup,false,clean+"&kind=asr").result;
-assert(rollupResult.includes('t="0" d="3200"') && !rollupResult.includes('t="800"'));
+assert(rollupResult.includes('t="0" d="800"') && rollupResult.includes('t="800" d="2400" w="1"'));
+assert(rollupResult.indexOf("Making things takes time.") > rollupResult.indexOf('t="800"'));
+const sliding=rollup.replace(">Making<",">I keep making things<").replace(">Making things takes time.<",">making things every day.<");
+const slidingResult=check({...auto,asrRebuild:true},"ok",sliding,false,clean+"&kind=asr").result;
+assert(slidingResult.includes("I keep making things every day."));
 assert.equal(rollupResult.match(/谷/g).length,1);
 assert(check({...auto,style:true,styleDiagnostic:true},"ok",fixture).result.includes('fc="#FF0000"'));
 const offline=check({...auto,telemetry:true,
@@ -162,3 +166,13 @@ assert(capped.requests.every(o=>o.url.includes("translate.googleapis.com")));
 assert.equal(check({...cfg,engine:"ai-strict",dailyTokens:0},"ok").requests.length,0);
 assert(!check({...cfg,engine:"ai-strict",dailyTokens:0},"ok").result);
 assert(a.requests.every(o=>o.insecure===false));
+
+assert(check(auto,"ok",body,false,clean.replace("&format=srv3","")).result.includes("谷0"));
+const paragraphProbe=check({...auto, style:true, styleDiagnostic:true},"ok",fixture).result;
+assert.match(paragraphProbe, /<p t="0" d="890" w="1" p="5">/);
+assert.match(paragraphProbe, /<p t="1000" d="890" w="1" p="6">/);
+assert.match(paragraphProbe, /<pen id="6" sz="240" fc="#FF0000"/);
+const paste=check({...auto,telemetry:"true",
+  telemetryToken:" "+ "a".repeat(64)+"\n"},"ok",body);
+assert.equal(paste.requests.filter(o=>o.url.includes("workers.dev")).length,1);
+assert.equal(paste.requests.find(o=>o.url.includes("workers.dev")).headers.Authorization,"Bearer "+"a".repeat(64));

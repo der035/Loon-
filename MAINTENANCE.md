@@ -70,3 +70,13 @@ Google 的 iOS 文档说明，YouTube 会延续在播放器中选择 CC 开关�
 Worker 按 `telemetry/cloudflare/wrangler.json` 部署。轮换时只在本机更换专用密钥文件并同步更新 Worker 的 `WRITE_TOKEN` Secret，然后重启项目服务、更新 Loon 本地凭证并重跑公网鉴权测试。停用 V3 可立即恢复原生通路；可再启用 V1 稳定订阅。任何回滚均无需变更现有 Tunnel。
 
 iPhone 联调操作、原生 CC 验收判据及待批次的 ¥0.50 DeepSeek 独立预算见 [IPHONE-ACCEPTANCE.md](IPHONE-ACCEPTANCE.md)。本机可运行 `python3 telemetry/telemetry.py session --since UNIX_SECONDS --limit 300` 查询 3.0.1 会话。准备时 SQLite 尚无 3.0.1 事件。
+
+## 3.0.2 实机诊断实验 · 2026-12-15
+
+11:49 CST 起的 3.0.1 SQLite 查询无手机记录，本机接收服务 active，Worker 短时观察无事件。未做基础设施重部署。3.0.2 容许遥测开关布尔 true 或字符串 true，自动清除凭证两端空白。上报仍在 Loon 完成脚本前发生，请求阶段最多等 1 秒，响应阶段最多等 2.2 秒。延长等待可能增加加载时长，设备表现与上报成功率须继续观察。未获取真实引擎、缓存、ASR、覆盖率或 CC 证据。
+
+算法 4 在实验 ASR 选项开启时识别有界累积和至少两词的同窗口滑动重叠。较早的原声字幕保持，完整双语从最后一次更新起显示，以免提前显示后续词。上下文分组识别合并后的最后 ID。普通原轨在 URL 缺格式时，正文明确标示 srv3 也可进入翻译。Google 失败时区分 HTTP、解析和传输。以上经模拟验证，真实字幕与自然度待实测。
+
+字号诊断保留 span 颜色和字号，同时交替指定不同的段落 pen。开启 style 及 styleDiagnostic 后观察相邻两段整体字号是否变化。若两段整体变化而段内中英仍同字号，支持此客户端取段落级字号的解释。若连整体字号也不变，再核对系统字幕样式；此版本不会切换字幕窗口或修改播放器。关闭诊断恢复原有单段双语。
+
+`python3 telemetry/telemetry.py session --version 3.0.2 --since UNIX_SECONDS` 可查本实验版。3.0.1 会话可显式传 `--version 3.0.1`。
