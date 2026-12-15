@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.5", algorithm = "4";
+  const version = "3.0.6", algorithm = "4";
   const config = typeof $argument === "object" && $argument || {};
   const diagnostics = [];
   let trace, finished = false;
@@ -53,7 +53,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       $httpClient.post({
         url:"https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events",
         timeout:3600, "auto-redirect":false, "auto-cookie":false, insecure:false,
-        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.5",
+        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.6",
           Authorization:"Bearer "+telemetryToken},
         body:JSON.stringify(events)
       },(err,res)=>complete(!err && res && Number(res.status)===204));
@@ -384,8 +384,29 @@ function reserveDeepSeek(cfg, input, output) {
     if (spentToday+cost>dailyCap || tokensToday+tokens>tokenCap) return "budget_day";
     const entry = {date,month,today:spentToday+cost,tokens:tokensToday+tokens,
       monthly:spentMonth+cost,pilot:priorPilot+(cfg.budgetPlan==="pilot"?cost:0)};
-    return $persistentStore.write(JSON.stringify(entry),key) ? null : "budget_store";
+    if (!$persistentStore.write(JSON.stringify(entry),key)) return "budget_store";
+    return {key,date,month,tokens,cost,pilot:cfg.budgetPlan==="pilot"};
   } catch (_) { return "budget_store"; }
+}
+
+// Settle only a request reserved by this execution and only with provider-reported usage.
+function settleDeepSeek(reservation, tokens, cost) {
+  try {
+    const current=JSON.parse($persistentStore.read(reservation.key)||"{}");
+    const day=current.date===reservation.date, month=current.month===reservation.month;
+    if (![current.today,current.tokens,current.monthly,current.pilot].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+        (day && (current.today<reservation.cost || current.tokens<reservation.tokens)) ||
+        (month && current.monthly<reservation.cost) ||
+        (reservation.pilot && current.pilot<reservation.cost)) return;
+    const delta=cost-reservation.cost;
+    if (day) {
+      current.today+=delta;
+      current.tokens+=tokens-reservation.tokens;
+    }
+    if (month) current.monthly+=delta;
+    if (reservation.pilot) current.pilot+=delta;
+    $persistentStore.write(JSON.stringify(current),reservation.key);
+  } catch (_) {}
 }
 
 function deepseek(cfg,groups,rows,timeout,done) {
@@ -403,7 +424,7 @@ function deepseek(cfg,groups,rows,timeout,done) {
   payload.max_tokens=Math.min(4096, Math.max(128, items.length*65));
   const body=JSON.stringify(payload);
   const budget = reserveDeepSeek(cfg, body.length*3+128, payload.max_tokens);
-  if (budget) return done(null,budget);
+  if (typeof budget==="string") return done(null,budget);
   const sentAt=Date.now();
   send("post",{url:cfg.base+"/chat/completions",timeout,
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
@@ -412,8 +433,8 @@ function deepseek(cfg,groups,rows,timeout,done) {
       if (!err && res && res.status===200) {
         try {
           const payload = JSON.parse(data);
-          const choice = payload.choices[0];
           usage = payload.usage || {};
+          const choice = payload.choices[0];
           if (["deepseek-flash","deepseek-v4-flash","deepseek-v4.1-flash-1214"].includes(payload.model))
             providerModel=payload.model;
           if (choice.finish_reason==="stop" || !choice.finish_reason)
@@ -433,11 +454,13 @@ function deepseek(cfg,groups,rows,timeout,done) {
       if (cfg.base==="https://api.deepseek.com" &&
           ["deepseek-flash","deepseek-v4-flash"].includes(cfg.model) &&
           Number.isInteger(detail.prompt_tokens) && Number.isInteger(detail.completion_tokens) &&
-          Number.isInteger(detail.cached_tokens) && detail.cached_tokens<=detail.prompt_tokens) {
-        detail.cost_microcny=Math.ceil((detail.prompt_tokens-detail.cached_tokens)*2 +
-          detail.cached_tokens*0.04 + detail.completion_tokens*8);
-        detail.cost_microusd=Math.ceil((detail.prompt_tokens-detail.cached_tokens)*0.3 +
-          detail.cached_tokens*0.006 + detail.completion_tokens*1.2);
+          (detail.cached_tokens===undefined || detail.cached_tokens<=detail.prompt_tokens)) {
+        const cached = detail.cached_tokens ?? 0;
+        detail.cost_microcny=Math.ceil((detail.prompt_tokens-cached)*2 +
+          cached*0.04 + detail.completion_tokens*8);
+        detail.cost_microusd=Math.ceil((detail.prompt_tokens-cached)*0.3 +
+          cached*0.006 + detail.completion_tokens*1.2);
+        settleDeepSeek(budget,detail.prompt_tokens+detail.completion_tokens,detail.cost_microcny);
       }
       if (config.telemetryLevel !== "summary" && diagnostics.length < 10) record("batch", detail);
       done(result, detail.reason);
@@ -558,12 +581,15 @@ function translate(opt, token) {
     const saved=JSON.parse($persistentStore.read(key)||"null");
     if (saved && saved.until>Date.now() && saved.items) cache=saved;
   } catch (_) {}
+  const cacheEngine=ai?"deepseek":"google";
   for (const r of rows) {
     const v=cache.items[r.id];
-    if (v && v.source===hashString(r.text) && typeof v.text==="string") r.translation=v.text;
+    // Legacy entries already use engine/model-specific keys and exclude Google fallback.
+    if (v && (!v.engine || v.engine===cacheEngine) &&
+        v.source===hashString(r.text) && typeof v.text==="string") r.translation=v.text;
   }
   const cacheHits=rows.filter(r=>r.translation).length;
-  const pending=groups.filter(g=>g.some(r=>!r.translation));
+  const pending=groups.map(g=>g.filter(r=>!r.translation)).filter(g=>g.length);
   let queue=batches(pending,ai).slice(0,ai?100:24);
   let active=0, useAI=ai, closed=false, dirty=false, calls=0, aiCount=0, googleCount=0;
   let lastFailure=opt.engine==="deepseek"&&!ai?"config":"none";
@@ -615,7 +641,7 @@ function translate(opt, token) {
           [].concat(...job).forEach((r,i)=>{
             r.translation=values[i];
             if (!ai || isAI) {
-              cache.items[r.id]={source:hashString(r.text),text:values[i]};
+              cache.items[r.id]={source:hashString(r.text),text:values[i],engine:isAI?"deepseek":"google"};
               dirty=true;
             }
           });

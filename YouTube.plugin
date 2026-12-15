@@ -1,6 +1,6 @@
 #!name = YouTube 字幕诊断与翻译 V3 实验版
 #!desc = 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
-#!version = 3.0.5
+#!version = 3.0.6
 #!system = iOS
 
 [Argument]

@@ -69,7 +69,8 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      if(kind==="echo")translations[0].text=secret;
      if(kind==="timeout"){later(()=>cb(null,{status},'{}'),9000);return}
      if(kind==="redirect")status=302;
-     reply=JSON.stringify({choices:[{message:{content:JSON.stringify({translations})}}]});
+     reply=JSON.stringify({choices:[{message:{content:JSON.stringify({translations})}}],
+       usage:kind==="usage" ? {prompt_tokens:100,prompt_cache_hit_tokens:25,completion_tokens:50}:undefined});
      if(kind==="broken"||kind==="both")reply='bad';
    }else{
      const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
@@ -236,3 +237,27 @@ assert.equal(check({...auto,httpStatus:502},"ok",body).result,undefined);
 const compressed=check({...auto,headers:{"CONTENT-LENGTH":"555","content-Encoding":"gzip","ETag":"old"}},"ok",body);
 assert(!Object.keys(compressed.response.headers).some(k=>/^(content-length|etag)$/i.test(k)));
 assert.equal(compressed.response.headers["Content-Encoding"],"identity");
+
+const budgetKey="yt.loon.v3.budget.cny";
+const pilot={...cfg,engine:"ai-strict",budgetPlan:"pilot"};
+let settled=check(pilot,"usage");
+assert.equal(settled.requests.length,1);
+assert(settled.result.includes("译0"));
+const charged=JSON.parse(store.get(budgetKey));
+assert.equal(charged.pilot,551);
+assert.equal(charged.today,551);
+assert.equal(charged.monthly,551);
+assert.equal(charged.tokens,150);
+const chargeCacheKey=[...store.keys()].find(k=>k.includes("cache"));
+const chargeCache=JSON.parse(store.get(chargeCacheKey));
+delete chargeCache.items[1];
+store.set(chargeCacheKey,JSON.stringify(chargeCache));
+settled=check({...pilot,keepBudget:true},"usage",fixture,true);
+assert.deepEqual(inputs(settled.requests[0]).groups.flat().map(r=>r.id),[1]);
+assert.equal(JSON.parse(store.get(budgetKey)).pilot,1102);
+check(pilot,"timeout");
+assert(JSON.parse(store.get(budgetKey)).pilot>551);
+check({mode:"dual"},"ok",fixture);
+const strictAfterGoogle=check(pilot,"usage",fixture,true);
+assert.equal(strictAfterGoogle.requests.length,1);
+assert(strictAfterGoogle.result.includes("译0") && !strictAfterGoogle.result.includes("谷0"));
