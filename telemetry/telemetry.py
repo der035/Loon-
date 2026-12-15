@@ -23,6 +23,10 @@ CHOICES = {
     "actual": "google deepseek cache original",
     "reason": "none timeout transport dns tls proxy http auth rate_limit parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store budget_hour budget_unavailable unsupported internal",
     "method": "get post",
+    "endpoint": "translate.googleapis.com translate.google.com",
+    "redirect_host": "translate.googleapis.com translate.google.com www.google.com google.com accounts.google.com consent.google.com sorry.google.com other missing",
+    "redirect_path": "/ /m /translate_a/single /sorry /sorry/ /sorry/index other missing",
+    "redirect_kind": "translation verification consent login other missing",
     "gate": "active inactive armed",
 }
 NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events "
@@ -152,7 +156,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit, since=None, version="3.0.9"):
+def report(command, trace, limit, since=None, version="3.0.11"):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -211,7 +215,7 @@ def main():
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
     parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
-    parser.add_argument("--version", default="3.0.9")
+    parser.add_argument("--version", default="3.0.11")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":

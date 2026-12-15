@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.10", algorithm = "4";
+  const version = "3.0.11", algorithm = "4";
   let config = {};
   const diagnostics = [];
   let trace, finished = false;
@@ -450,15 +450,36 @@ function validate(items, values, secret) {
   return items.every(r=>byId.has(r.id)) ? items.map(r=>byId.get(r.id)) : null;
 }
 
+function googleRedirect(headers, origin) {
+  const name=Object.keys(headers || {}).find(key=>key.toLowerCase()==="location");
+  const value=name ? headers[name] : "";
+  if (typeof value!=="string" || !value.trim())
+    return {redirect_host:"missing",redirect_path:"missing",redirect_kind:"missing"};
+  const location=value.trim();
+  const absolute=/^(?:https?:)?\/\/([a-z0-9.-]+)(?::443)?(?=[/?#]|$)([^?#]*)/i.exec(location);
+  const relative=!location.startsWith("//") && location.startsWith("/");
+  const host=absolute ? absolute[1].toLowerCase() : relative ? origin : "";
+  const path=absolute ? (absolute[2]||"/") : relative ? location.split(/[?#]/,1)[0] : "";
+  const known=["translate.googleapis.com","translate.google.com","www.google.com","google.com",
+    "accounts.google.com","consent.google.com","sorry.google.com"];
+  const safePaths=["/","/m","/translate_a/single","/sorry","/sorry/","/sorry/index"];
+  const kind=host==="consent.google.com"?"consent":host==="accounts.google.com"?"login":
+    host==="sorry.google.com" || (known.includes(host) && /^\/sorry(?:\/|$)/.test(path))?"verification":
+    ["translate.googleapis.com","translate.google.com"].includes(host) && path==="/translate_a/single"?"translation":"other";
+  return {redirect_host:known.includes(host)?host:"other",
+    redirect_path:known.includes(host)&&safePaths.includes(path)?path:"other",redirect_kind:kind};
+}
+
 function google(groups, source, timeout, done) {
   const items = [].concat(...groups);
   const q = groups.map(g=>g.map(r=>"@@YT"+r.id+"@@ "+r.text).join(" ")).join("\n");
-  const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="+
+  const query = "/translate_a/single?client=gtx&sl="+
     encodeURIComponent(source)+"&tl=zh-CN&dt=t";
   const body = "q="+encodeURIComponent(q);
   const until = Date.now()+timeout;
-  function request(get) {
-    const options = {url,timeout:Math.max(1,until-Date.now()),headers:{"User-Agent":"Loon timedtext translator"}};
+  const primary="translate.googleapis.com", alternate="translate.google.com";
+  function request(get, host, retried) {
+    const options = {url:"https://"+host+query,timeout:Math.max(1,until-Date.now()),headers:{"User-Agent":"Loon timedtext translator"}};
     if (get) options.url += "&"+body;
     else {
       options.body = body;
@@ -481,16 +502,21 @@ function google(groups, source, timeout, done) {
       }
       const reason=result?"none":expired?"timeout":err?networkReason(err):status===200?"parse":
         status===429?"rate_limit":"http";
+      const redirect=status>=300&&status<400&&status!==304?googleRedirect(res.headers,host):{};
       record("batch",{requested:"google",actual:"google",status,reason,method:get?"get":"post",
-        elapsed_ms:Date.now()-sentAt});
-      // One small GET can recover if a relay rejects POST. Respect rate limits.
-      if (!result && !get && !expired && Date.now()+150<until && body.length<=5000 &&
-          (status===0 || status===200 || status>=500 || [400,403,405,413,415].includes(status)))
-        return request(true);
+        endpoint:host,elapsed_ms:Date.now()-sentAt,...redirect});
+      if (!result && !retried && !expired && Date.now()+150<until) {
+        // The response is classified only. A fresh request uses a fixed Google endpoint.
+        if (redirect.redirect_kind &&
+            !["verification","consent","login"].includes(redirect.redirect_kind))
+          return request(false,alternate,true);
+        if ([400,403,405,413,414,415].includes(status) || status===0 || status===200 || status>=500)
+          return request(!get && body.length<=5000,primary,true);
+      }
       done(result,reason);
     });
   }
-  request(false);
+  request(body.length<=5000,primary,false);
 }
 
 function reserveDeepSeek(model, input, output, timeout, done) {

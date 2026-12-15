@@ -7,7 +7,7 @@ const store=new Map(),logs=[];
 function run(mode,u=url,status,kind="ok"){
  const results=[],timers=[];
  function http(o,cb){
- assert(o.url.startsWith("https://translate.googleapis.com/") && o.url.includes("tl=zh-CN"));
+ assert(/^https:\/\/translate\.(?:googleapis|google)\.com\//.test(o.url) && o.url.includes("tl=zh-CN"));
  assert(!JSON.stringify(o).includes("SECRET"));
  assert(o.timeout<=4000);
  if(kind==="timeout")return;
@@ -77,7 +77,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
    }
    requests.push(o);parallel++;peak=Math.max(peak,parallel);
    const ai=o.url.includes("api.deepseek.com");
-   let reply,status=200;
+   let reply,status=200,headers={};
    if(ai){
      const p=JSON.parse(o.body);
      const input=JSON.parse(p.messages[1].content);
@@ -92,13 +92,19 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
        usage:kind==="usage" ? {prompt_tokens:100,prompt_cache_hit_tokens:25,completion_tokens:50}:undefined});
      if(kind==="broken"||kind==="both")reply='bad';
    }else{
-     if (kind==="post-denied" && o.body) status=403;
+     if (kind==="get-denied" && !o.body) status=405;
+     if (["google-redirect","google-sorry","google-alien"].includes(kind) && o.url.includes("googleapis.com")) {
+       status=302;
+       headers.lOcAtIoN=kind==="google-sorry"?"https://www.google.com/sorry/index?q=PRIVATE":
+         kind==="google-alien"?"https://private.invalid/accounts/albert?q=SECRET":
+         "/translate_a/single?q=PRIVATE";
+     }
      if (kind==="rate-limit") status=429;
      if (kind==="status-string") status="200";
      const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
      reply=JSON.stringify([[[kind==="both"?"bad":q.replace(/@@YT(\d+)@@[^@]*/g,"@@YT$1@@ 谷$1")]]]);
    }
-   later(()=>{parallel--;cb(null,{status},reply)},kind==="slow" && ai ? 4100 : 20);
+   later(()=>{parallel--;cb(null,{status,headers},reply)},kind==="slow" && ai ? 4100 : 20);
  }
  js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:opt.httpStatus||200,body:xml,headers:opt.headers},$argument:opt,Date:Clock,
    $persistentStore:{read:k=>{if(opt.brokenStorage) throw Error("read failed");return store.get(k)},write:(v,k)=>{if(opt.brokenStorage || (opt.storageFail && k.includes("outbox"))) throw Error("store failed");store.set(k,v);return true}},
@@ -114,7 +120,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      assert.equal(JSON.parse(o.body).model,opt.model);
      assert(!o.body.includes(secret));
    }else{
-     assert(o.url.startsWith("https://translate.googleapis.com/"));
+     assert(/^https:\/\/translate\.(?:googleapis|google)\.com\//.test(o.url));
      assert(!JSON.stringify(o).includes(secret));
    }
  }
@@ -142,7 +148,7 @@ assert.equal(check(cfg,"both").result,undefined);
 for(const x of [{base:"http://example.org"},{apiKey:""},{base:"https://example.org@bad.example"}])
  assert(check({...cfg,...x}).result.includes("谷0"));
 const g=check({mode:"single"});
-assert.equal(new URLSearchParams(g.requests[0].body).get("q"),"@@YT0@@ I was @@YT1@@ going home.\n@@YT2@@ She left @@YT3@@ and came back\n@@YT4@@ later.");
+assert.equal(new URL(g.requests[0].url).searchParams.get("q"),"@@YT0@@ I was @@YT1@@ going home.\n@@YT2@@ She left @@YT3@@ and came back\n@@YT4@@ later.");
 assert.equal(check({mode:"dual"},"ok",fixture,true).requests.length,0);
 const long='<timedtext><body>'+Array.from({length:501},(_,i)=>'<p t="'+i*1000+'" d="900">Next.</p>').join("")+'</body></timedtext>';
 a=check(cfg,"ok",long);
@@ -321,7 +327,7 @@ assert.equal(self.output[1].api_status,200);
 assert.equal(self.output[1].budget_status,200);
 assert.equal(self.output[1].chinese,true);
 assert.equal(runSelfTest(200,200,204,false).output[1].reason,"config");
-const recovered=check({...auto,...telemetryConfig},"post-denied",body);
+const recovered=check({...auto,...telemetryConfig},"get-denied",body);
 assert(recovered.result.includes("谷0"));
 assert.equal(recovered.requests.length,2);
 assert.equal(recovered.cloud.length,0);
@@ -329,3 +335,26 @@ const limited=check(auto,"rate-limit",body);
 assert.equal(limited.requests.length,1);
 assert.equal(limited.result,undefined);
 assert(check(auto,"status-string",body).result.includes("谷0"));
+
+const redirectsKey="yt.loon.v3.telemetry.outbox";
+for(const kind of ["google-redirect","google-sorry","google-alien"]){
+ store.delete(redirectsKey);
+ const r=check({...auto,...telemetryConfig},kind,body);
+ const rows=JSON.parse(store.get(redirectsKey)).flatMap(x=>x.events);
+ const first=rows.find(x=>x.stage==="batch");
+ assert.equal(first.status,302);
+ assert.equal(first.method,"get");
+ assert(!JSON.stringify(rows).match(/PRIVATE|SECRET|private.invalid|albert/));
+ if(kind==="google-sorry"){
+   assert.equal(first.redirect_kind,"verification");
+   assert.equal(first.redirect_path,"/sorry/index");
+   assert.equal(r.requests.length,1);
+   assert.equal(r.result,undefined);
+ }else{
+   assert.equal(r.requests.length,2);
+   assert(r.requests[1].url.startsWith("https://translate.google.com/translate_a/single?"));
+   assert(r.requests[1].body);
+   assert(r.result.includes("谷0"));
+   assert.equal(first.redirect_kind,kind==="google-alien"?"other":"translation");
+ }
+}
