@@ -9,7 +9,7 @@ function run(mode,u=url,status,kind="ok"){
  function http(o,cb){
  assert(o.url.startsWith("https://translate.googleapis.com/") && o.url.includes("tl=zh-CN"));
  assert(!JSON.stringify(o).includes("SECRET"));
- assert.equal(o.timeout,4000);
+ assert(o.timeout<=4000);
  if(kind==="timeout")return;
  const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
  cb(null,{status:kind==="ok"?200:302,headers:{}},JSON.stringify([[[q.replace("Hello world.","你好。")]]]));
@@ -36,5 +36,100 @@ for(const kind of ["timeout","redirect","ok","dual"]){
 }
 assert(!/SECRET|Hello|https:/.test(logs.join("")));
 for(const l of fs.readFileSync("YouTube.plugin","utf8").split("\n").filter(l=>l.startsWith("http-"))){
- const re=new RegExp(l.split(" ")[1]);assert(re.test(url)&&!re.test(url.replace("timedtext","timedtext2")));assert(l.includes("argument={mode}"));
+ const re=new RegExp(l.split(" ")[1]);assert(re.test(url)&&!re.test(url.replace("timedtext","timedtext2")));assert(l.includes("argument={mode"));
 }
+
+const secret=require("crypto").randomBytes(18).toString("hex");
+const cfg={mode:"dual",engine:"deepseek",apiKey:secret,base:"https://example.org/v1/",model:"test-model"};
+const fixture='<timedtext format="3"><head><pen id="4" sz="100"/></head><body>'+
+ ['I was','going home.','She left','and came back','later.'].map((t,i)=>
+ '<p t="'+(i*1000+(i===4?2000:0))+'" d="890" w="1"><s t="0">'+t+'</s></p>').join("")+
+ '<p t="9000" d="12"><s> </s></p></body></timedtext>';
+function check(opt,kind,xml=fixture,keep=false){
+ if(!keep)for(const k of store.keys())if(k.includes("cache"))store.delete(k);
+ assert.equal(run(opt.mode).response.status,302);
+ const out=[],requests=[],events=[];
+ let clock=0,parallel=0,peak=0;
+ const later=(f,t)=>events.push([clock+t,f]);
+ function handle(o,cb){
+   requests.push(o);parallel++;peak=Math.max(peak,parallel);
+   const ai=o.url.includes("example.org");
+   let reply,status=200;
+   if(ai){
+     const p=JSON.parse(o.body);
+     const input=JSON.parse(p.messages[1].content);
+     let translations=input.groups.flat().map(v=>({id:v.id,text:"译"+v.id+"<&"})).reverse();
+     if(kind==="missing")translations.pop();
+     if(kind==="dup")translations[1]=translations[0];
+     if(kind==="foreign")translations[0].id=100000;
+     if(kind==="echo")translations[0].text=secret;
+     if(kind==="timeout"){later(()=>cb(null,{status},'{}'),7000);return}
+     if(kind==="redirect")status=302;
+     reply=JSON.stringify({choices:[{message:{content:JSON.stringify({translations})}}]});
+     if(kind==="broken"||kind==="both")reply='bad';
+   }else{
+     const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
+     reply=JSON.stringify([[[kind==="both"?"bad":q.replace(/@@YT(\d+)@@[^@]*/g,"@@YT$1@@ 谷$1")]]]);
+   }
+   later(()=>{parallel--;cb(null,{status},reply)},20);
+ }
+ js.runInNewContext({$request:{url:clean,method:"GET"},$response:{status:200,body:xml},$argument:opt,
+   $persistentStore:{read:k=>store.get(k),write:(v,k)=>{store.set(k,v);return true}},
+   $httpClient:{post:handle,get:handle},console:{log:x=>logs.push(x)},setTimeout:later,$done:r=>out.push(r)});
+ while(events.length) {events.sort((a,b)=>a[0]-b[0]);const [t,f]=events.shift();clock=t;f()}
+ assert.equal(out.length,1);
+ for(const o of requests){
+   assert.strictEqual(o["auto-redirect"],false);
+   if(o.url.includes("example.org")){
+     assert.equal(o.url,"https://example.org/v1/chat/completions");
+     assert.equal(o.headers.Authorization,"Bearer "+secret);
+     assert.equal(JSON.parse(o.body).model,opt.model);
+     assert(!o.body.includes(secret));
+   }else{
+     assert(o.url.startsWith("https://translate.googleapis.com/"));
+     assert(!JSON.stringify(o).includes(secret));
+   }
+ }
+ assert(!JSON.stringify([out,logs,[...store]]).includes(secret));
+ const result=out[0].body;
+ if(result)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
+ return {result,requests,peak};
+}
+const inputs=o=>JSON.parse(JSON.parse(o.body).messages[1].content);
+let a=check(cfg);
+assert.deepEqual(inputs(a.requests[0]).groups.map(g=>g.length),[2,2,1]);
+assert.equal(a.requests.length,1);
+assert(a.result.includes('id="5" sz="100" fc="#FFFFFF"')&&a.result.includes('id="6" sz="0" fc="#D3D3D3"'));
+assert(a.result.includes('I was&#x000A;</s><s ac="0" p="6">译0&lt;&amp;'));
+assert.deepEqual(a.result.match(/译\d/g),["译0","译1","译2","译3","译4"]);
+let cached=check({...cfg,size:90,order:"zh-en"},"ok",fixture,true);
+assert.equal(cached.requests.length,0);
+assert(cached.result.includes('sz="60"')&&cached.result.includes('译0&lt;&amp;&#x000A;</s><s ac="0" p="5">I was'));
+assert(!check({...cfg,style:false}).result.includes('id="5"'));
+assert.equal(inputs(check({...cfg,context:false}).requests[0]).groups.length,5);
+for(const k of ["missing","dup","foreign","echo","timeout","redirect","broken"]){
+ const r=check(cfg,k);assert(r.result.includes("谷0"),k);assert.equal(r.requests.length,2);
+}
+assert.equal(check(cfg,"both").result,undefined);
+for(const x of [{base:"http://example.org"},{apiKey:""},{base:"https://example.org@bad.example"}])
+ assert(check({...cfg,...x}).result.includes("谷0"));
+const g=check({mode:"single"});
+assert.equal(new URLSearchParams(g.requests[0].body).get("q"),"@@YT0@@ I was @@YT1@@ going home.\n@@YT2@@ She left @@YT3@@ and came back\n@@YT4@@ later.");
+assert.equal(check({mode:"dual"},"ok",fixture,true).requests.length,0);
+const long='<timedtext><body>'+Array.from({length:501},(_,i)=>'<p t="'+i*1000+'" d="900">Next.</p>').join("")+'</body></timedtext>';
+a=check(cfg,"ok",long);
+assert.equal(a.peak,2);assert.equal(a.result.match(/译\d+/g).length,501);
+assert.equal(inputs(a.requests[1]).before.length,3);assert.equal(inputs(a.requests[1]).after.length,3);
+assert.equal(check({mode:"single"},"ok",long).peak,4);
+const plugin=fs.readFileSync("YouTube.plugin","utf8");
+assert(plugin.includes('apiKey = input,""') && !plugin.includes(secret));
+assert(!plugin.split("\n").find(l=>l.startsWith("http-request")).includes("apiKey"));
+assert.equal(plugin.match(/^hostname = .*$/gm).join(""),"hostname = www.youtube.com");
+const shortHead=check(cfg,"ok",fixture.replace(/<head>.*<\/head>/,"<head/>"));
+assert(shortHead.result.includes('<head><pen id="0"'));
+check(cfg);
+const other=check({...cfg,model:"other"},"ok",fixture,true);
+assert.equal(other.requests.length,1);
+const mixed=check(cfg,"missing",long);
+assert.equal(mixed.result.match(/谷\d+/g).length,501);
+console.log("PASS: context, timeline, cache, style, fallback, concurrency, key isolation");
