@@ -29,7 +29,7 @@ CHOICES = {
     "redirect_kind": "translation verification consent login other missing",
     "gate": "active inactive armed",
 }
-NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events "
+NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events asr_append asr_timed "
                "deduplicated segments pen_refs prompt_tokens completion_tokens "
                "cached_tokens cost_microusd cost_microcny remaining_microcny queued_items").split())
 FLAGS = {"selftest", "chinese", "matched", "auto_translate", "auto_cc", "style", "timeline", "strict", "style_probe", "asr_rebuild", "native_track"}
@@ -156,7 +156,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit, since=None, version="3.0.11"):
+def report(command, trace, limit, since=None, version="3.0.12"):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -215,7 +215,7 @@ def main():
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
     parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
-    parser.add_argument("--version", default="3.0.11")
+    parser.add_argument("--version", default="3.0.12")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":

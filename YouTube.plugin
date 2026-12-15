@@ -1,6 +1,6 @@
 #!name = YouTube 字幕诊断与翻译 V3 实验版
-#!desc = V3.0.11 · 2026-12-15 17:27 北京时间 | 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
-#!version = 3.0.11
+#!desc = V3.0.12 · 2026-12-15 17:37 北京时间 | 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
+#!version = 3.0.12
 #!system = iOS
 
 [Argument]
@@ -15,7 +15,7 @@ size = select,75,80,85,90,95,100,type=number,tag=中文相对字号百分比
 order = select,"en-zh","zh-en",type=string,tag=双语顺序
 
 autoCC = switch,false,type=boolean,tag=自动 CC 已预留（当前无播放器改写）
-asrRebuild = switch,false,type=boolean,tag=实验性 ASR 累积事件合并
+asrRebuild = switch,false,type=boolean,tag=额外 ASR 短句合并（安全去重自动运行）
 styleDiagnostic = switch,false,type=boolean,tag=红色大字与交替段落字号诊断（须开启样式）
 autoTranslate = switch,true,type=boolean,tag=翻译原语言字幕轨
 telemetry = switch,false,type=boolean,tag=发送诊断

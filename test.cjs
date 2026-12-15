@@ -86,14 +86,16 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      if(kind==="dup")translations[1]=translations[0];
      if(kind==="foreign")translations[0].id=100000;
      if(kind==="echo")translations[0].text=secret;
-     if(kind==="timeout"){later(()=>cb(null,{status},'{}'),9000);return}
+     if(kind==="timeout" || (kind==="asr-partial" && requests.length>1)){
+       later(()=>cb(null,{status},'{}'),9000);return;
+     }
      if(kind==="redirect")status=302;
      reply=JSON.stringify({choices:[{message:{content:JSON.stringify({translations})}}],
        usage:kind==="usage" ? {prompt_tokens:100,prompt_cache_hit_tokens:25,completion_tokens:50}:undefined});
      if(kind==="broken"||kind==="both")reply='bad';
    }else{
-     if (kind==="get-denied" && !o.body) status=405;
-     if (["google-redirect","google-sorry","google-alien"].includes(kind) && o.url.includes("googleapis.com")) {
+     if (kind==="post-denied" && o.body) status=500;
+     if (["google-redirect","google-sorry","google-alien"].includes(kind) && o.url.includes("googleapis.com") && o.body) {
        status=302;
        headers.lOcAtIoN=kind==="google-sorry"?"https://www.google.com/sorry/index?q=PRIVATE":
          kind==="google-alien"?"https://private.invalid/accounts/albert?q=SECRET":
@@ -104,7 +106,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
      reply=JSON.stringify([[[kind==="both"?"bad":q.replace(/@@YT(\d+)@@[^@]*/g,"@@YT$1@@ 谷$1")]]]);
    }
-   later(()=>{parallel--;cb(null,{status,headers},reply)},kind==="slow" && ai ? 4100 : 20);
+   later(()=>{parallel--;cb(null,{status,headers},reply)},kind==="slow" && ai ? 4100 : kind==="asr-partial" && ai ? 3250 : 20);
  }
  js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:opt.httpStatus||200,body:xml,headers:opt.headers},$argument:opt,Date:Clock,
    $persistentStore:{read:k=>{if(opt.brokenStorage) throw Error("read failed");return store.get(k)},write:(v,k)=>{if(opt.brokenStorage || (opt.storageFail && k.includes("outbox"))) throw Error("store failed");store.set(k,v);return true}},
@@ -126,7 +128,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  }
  assert(!JSON.stringify([out,logs,[...store]]).includes(secret));
  const result=out[0].body;
- if(result && !opt.asrRebuild && !opt.styleDiagnostic)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
+ if(result && !requestURL.includes("kind=asr") && !opt.asrRebuild && !opt.styleDiagnostic)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
  return {result,requests,cloud,peak,completedAt,response:out[0]};
 }
 const inputs=o=>JSON.parse(JSON.parse(o.body).messages[1].content);
@@ -148,7 +150,7 @@ assert.equal(check(cfg,"both").result,undefined);
 for(const x of [{base:"http://example.org"},{apiKey:""},{base:"https://example.org@bad.example"}])
  assert(check({...cfg,...x}).result.includes("谷0"));
 const g=check({mode:"single"});
-assert.equal(new URL(g.requests[0].url).searchParams.get("q"),"@@YT0@@ I was @@YT1@@ going home.\n@@YT2@@ She left @@YT3@@ and came back\n@@YT4@@ later.");
+assert.equal(new URLSearchParams(g.requests[0].body).get("q"),"@@YT0@@ I was @@YT1@@ going home.\n@@YT2@@ She left @@YT3@@ and came back\n@@YT4@@ later.");
 assert.equal(check({mode:"dual"},"ok",fixture,true).requests.length,0);
 const long='<timedtext><body>'+Array.from({length:501},(_,i)=>'<p t="'+i*1000+'" d="900">Next.</p>').join("")+'</body></timedtext>';
 a=check(cfg,"ok",long);
@@ -327,7 +329,7 @@ assert.equal(self.output[1].api_status,200);
 assert.equal(self.output[1].budget_status,200);
 assert.equal(self.output[1].chinese,true);
 assert.equal(runSelfTest(200,200,204,false).output[1].reason,"config");
-const recovered=check({...auto,...telemetryConfig},"get-denied",body);
+const recovered=check({...auto,...telemetryConfig},"post-denied",body);
 assert(recovered.result.includes("谷0"));
 assert.equal(recovered.requests.length,2);
 assert.equal(recovered.cloud.length,0);
@@ -343,7 +345,7 @@ for(const kind of ["google-redirect","google-sorry","google-alien"]){
  const rows=JSON.parse(store.get(redirectsKey)).flatMap(x=>x.events);
  const first=rows.find(x=>x.stage==="batch");
  assert.equal(first.status,302);
- assert.equal(first.method,"get");
+ assert.equal(first.method,"post");
  assert(!JSON.stringify(rows).match(/PRIVATE|SECRET|private.invalid|albert/));
  if(kind==="google-sorry"){
    assert.equal(first.redirect_kind,"verification");
@@ -352,9 +354,30 @@ for(const kind of ["google-redirect","google-sorry","google-alien"]){
    assert.equal(r.result,undefined);
  }else{
    assert.equal(r.requests.length,2);
-   assert(r.requests[1].url.startsWith("https://translate.google.com/translate_a/single?"));
-   assert(r.requests[1].body);
+   assert(r.requests[1].url.startsWith("https://translate.googleapis.com/translate_a/single?"));
+   assert(!r.requests[1].body);
    assert(r.result.includes("谷0"));
    assert.equal(first.redirect_kind,kind==="google-alien"?"other":"translation");
  }
 }
+
+const automatic=check(auto,"ok",rollup,false,clean+"&kind=asr").result;
+assert(automatic.includes('t="0" d="800"') && automatic.includes("Making things takes time."));
+const unmarked='<timedtext><body><p t="0" d="1200" w="2"><s t="0">Morning train</s></p>'+
+  '<p t="600" d="900" a="1" w="2"><s t="12">Morning train arrived.</s></p></body></timedtext>';
+assert(check({...auto,asrRebuild:true},"ok",unmarked,false,clean).result.includes('t="0" d="600"'));
+const longRollup='<timedtext><body>'+Array.from({length:153},(_,i)=>{
+  const t=i*2600, name="Train number "+i;
+  return '<p t="'+t+'" d="1500" w="1"><s t="0">'+name+'</s></p>'+
+    '<p t="'+(t+700)+'" d="1200" w="1"><s t="50">'+name+' arrived.</s></p>';
+}).join("")+'</body></timedtext>';
+const partialLong=check({...cfg,...telemetryConfig,engine:"ai-strict",autoTranslate:true,asrRebuild:false},
+  "asr-partial",longRollup,false,clean+"&kind=asr");
+assert(partialLong.result.includes("译"));
+assert(partialLong.result.includes("Train number 152 arrived."));
+assert(partialLong.requests.every(o=>o.url.includes("deepseek")));
+assert.equal(partialLong.peak,3);
+assert(partialLong.cloud.filter(o=>o.url.endsWith("/reserve")).length===3);
+const hit=check({...cfg,...telemetryConfig,engine:"ai-strict",autoTranslate:true,asrRebuild:false},
+  "asr-partial",longRollup,true,clean+"&kind=asr");
+assert(!inputs(hit.requests[0]).groups.flat().some(r=>r.text==="Train number 0 arrived."));

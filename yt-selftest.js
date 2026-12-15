@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.11", algorithm = "4";
+  const version = "3.0.12", algorithm = "4";
   let config = {};
   const diagnostics = [];
   let trace, finished = false;
@@ -428,7 +428,7 @@ function batches(groups, ai) {
   let job = [], count = 0, bytes = 0;
   for (const group of groups) {
     const cost = group.reduce((n,r)=>n+encodeURIComponent(r.text).length+32,0);
-    if (job.length && (bytes+cost > (ai?3200:4200) || count+group.length > (ai?24:100))) {
+    if (job.length && (bytes+cost > (ai?3200:11000) || count+group.length > (ai?24:100))) {
       jobs.push(job); job=[]; count=bytes=0;
     }
     if (cost > 12000) continue;
@@ -477,9 +477,9 @@ function google(groups, source, timeout, done) {
     encodeURIComponent(source)+"&tl=zh-CN&dt=t";
   const body = "q="+encodeURIComponent(q);
   const until = Date.now()+timeout;
-  const primary="translate.googleapis.com", alternate="translate.google.com";
-  function request(get, host, retried) {
-    const options = {url:"https://"+host+query,timeout:Math.max(1,until-Date.now()),headers:{"User-Agent":"Loon timedtext translator"}};
+  const origin="translate.googleapis.com";
+  function request(get) {
+    const options = {url:"https://"+origin+query,timeout:Math.max(1,until-Date.now()),headers:{"User-Agent":"Loon timedtext translator"}};
     if (get) options.url += "&"+body;
     else {
       options.body = body;
@@ -502,21 +502,17 @@ function google(groups, source, timeout, done) {
       }
       const reason=result?"none":expired?"timeout":err?networkReason(err):status===200?"parse":
         status===429?"rate_limit":"http";
-      const redirect=status>=300&&status<400&&status!==304?googleRedirect(res.headers,host):{};
+      const redirect=status>=300&&status<400&&status!==304?googleRedirect(res.headers,origin):{};
       record("batch",{requested:"google",actual:"google",status,reason,method:get?"get":"post",
-        endpoint:host,elapsed_ms:Date.now()-sentAt,...redirect});
-      if (!result && !retried && !expired && Date.now()+150<until) {
-        // The response is classified only. A fresh request uses a fixed Google endpoint.
-        if (redirect.redirect_kind &&
-            !["verification","consent","login"].includes(redirect.redirect_kind))
-          return request(false,alternate,true);
-        if ([400,403,405,413,414,415].includes(status) || status===0 || status===200 || status>=500)
-          return request(!get && body.length<=5000,primary,true);
-      }
+        endpoint:origin,elapsed_ms:Date.now()-sentAt,...redirect});
+      // Restore the known client and POST body. One bounded GET stays on this same origin.
+      if (!result && !get && !expired && body.length<=5000 && Date.now()+150<until &&
+          !["verification","consent","login"].includes(redirect.redirect_kind) &&
+          (status===302 || !(status>=300 && status<500))) return request(true);
       done(result,reason);
     });
   }
-  request(body.length<=5000,primary,false);
+  request(false);
 }
 
 function reserveDeepSeek(model, input, output, timeout, done) {
@@ -606,30 +602,43 @@ function deepseek(cfg,groups,rows,timeout,done) {
 }
 
 // Collapse verified cumulative append updates only; ambiguous windows and offsets keep their original cues.
-function collapseRollup(rows) {
+function collapseRollup(rows, extended) {
   const segments = [];
   for (const row of rows) {
     const prev = segments[segments.length-1];
-    if (prev && row.append && row.id === prev.lastId+1 && row.window && row.window === prev.window &&
-        Number.isFinite(row.start) && Number.isFinite(row.end) && row.start > prev.anchor &&
-        row.start <= prev.end && row.end >= prev.end && row.end-prev.start <= 6500 &&
-        !/[.!?。！？]$/.test(prev.text) && !/^(?:>>|[-–—] |\[|【|♪|[^:]{1,20}: )/.test(row.text)) {
-      const before = prev.text.split(/\s+/);
-      const after = row.text.split(/\s+/);
-      let combined = row.text.startsWith(prev.text+" ") ? row.text : "";
-      for (let n=Math.min(before.length,after.length); !combined && n>=2; n--) {
-        if (before.slice(-n).join(" ") === after.slice(0,n).join(" "))
-          combined = before.concat(after.slice(n)).join(" ");
+    if (prev && row.id===prev.lastId+1 && row.window===prev.window &&
+        (row.window!==undefined || row.append) &&
+        Number.isFinite(row.start) && Number.isFinite(row.end) && row.end>row.start &&
+        row.start>=prev.anchor && row.end>=prev.end && row.end-prev.start<=6500 &&
+        !/^(?:>>|[-–—] |\[|【|♪|[^:]{1,20}: )/.test(row.text)) {
+      const before=prev.text.split(/\s+/), after=row.text.split(/\s+/);
+      const overlap=row.start<prev.end;
+      const incomplete=!/[.!?。！？…]["'”’]*$/.test(prev.text);
+      let combined="";
+      if (overlap && (row.append || row.timed || prev.timed)) {
+        if (prev.text===row.text) combined=prev.text;
+        if (incomplete && row.text.startsWith(prev.text+" ") && (row.append || before.length>=2))
+          combined=row.text;
+        for (let n=Math.min(before.length,after.length); !combined&&incomplete&&n>=2; n--) {
+          if (before.slice(-n).join(" ")===after.slice(0,n).join(" "))
+            combined=before.concat(after.slice(n)).join(" ");
+        }
       }
-      if (combined && combined.length <= 105) {
-        prev.text = combined;
-        prev.anchor = row.start;
-        prev.end = row.end;
-        prev.lastId = row.id;
+      if (!combined && incomplete && (row.append || (extended&&row.timed&&prev.timed)) &&
+          row.start-prev.end>=0 && row.start-prev.end<=350 &&
+          !/^[A-Z][a-z]+[.!?]?$/.test(row.text))
+        combined=prev.text+" "+row.text;
+      if (combined && combined.length<=105) {
+        prev.prefixes.push([prev.lastId,row.start]);
+        prev.text=combined;
+        prev.anchor=row.start;
+        prev.end=row.end;
+        prev.lastId=row.id;
+        prev.timed=row.timed;
         continue;
       }
     }
-    segments.push({...row, lastId:row.id, anchor:row.start});
+    segments.push({...row,lastId:row.id,anchor:row.start,prefixes:[]});
   }
   segments.forEach((row,index)=>{row.pos=index;});
   return segments;
@@ -653,7 +662,7 @@ function render(xml, rows, opt) {
   const prefixes = new Map();
   for (const row of rows) {
     if (row.translation && row.lastId > row.id) {
-      for (let i=row.id; i<row.lastId; i++) prefixes.set(i,row.anchor);
+      for (const [id,end] of row.prefixes) prefixes.set(id,end);
     }
   }
   let id=0;
@@ -662,7 +671,7 @@ function render(xml, rows, opt) {
     if (prefixes.has(cueId)) {
       const time = parseAttrs(attrs);
       const duration = Math.min(+time.d, prefixes.get(cueId)-Number(time.t));
-      return original.replace(/^(<p\b[^>]*?)\sd="\d+"/, '$1 d="'+duration+'"');
+      return duration<=0 ? "" : original.replace(/^(<p\b[^>]*?)\sd="\d+"/, '$1 d="'+duration+'"');
     }
     const r=map.get(cueId);
     if (!r || !r.translation) return original;
@@ -688,14 +697,18 @@ function translate(opt, token) {
   let id=0;
   xml.replace(/<p\b(?![^>]*\/>)([^>]*?)>([\s\S]*?)<\/p>/g,(original,attrs,inner)=>{
     const a=parseAttrs(attrs), text=extractText(inner).replace(/&#(?:10|x0*a);/gi," ").trim();
-    if (text && !/@@YT/i.test(text)) rows.push({id,pos:rows.length,text,start:+a.t,end:+a.t + +a.d, append:a.a==="1", window:a.w});
+    if (text && !/@@YT/i.test(text)) rows.push({id,pos:rows.length,text,start:+a.t,end:+a.t + +a.d, append:a.a==="1", timed:/<s\b[^>]*\st=["']\d+["']/.test(inner), window:a.w});
     id++;
     return original;
   });
   if (!rows.length) return end();
   const originalCount=rows.length;
-  const rebuild=token.asr && opt.asrRebuild===true;
-  if (rebuild) rows=collapseRollup(rows);
+  const appendEvents=rows.filter(r=>r.append).length;
+  const timedEvents=rows.filter(r=>r.timed).length;
+  const rebuild=token.asr || (appendEvents>0 && timedEvents>=2);
+  // Verified ASR overlap is automatic. The existing switch allows tighter semantic joins.
+  if (rebuild) rows=collapseRollup(rows,opt.asrRebuild===true);
+  const rebuilt=rows.length<originalCount;
   const cfg={
     base:String(opt.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
     model:String(opt.model||"deepseek-flash").trim(),
@@ -719,7 +732,7 @@ function translate(opt, token) {
   }
   const context=opt.context!==false;
   const groups=groupCues(rows,context);
-  const fingerprint=JSON.stringify([algorithm,token.sourceLang,token.targetLang,context,rebuild,ai?[cfg.base,cfg.model]:null,xml]);
+  const fingerprint=JSON.stringify([algorithm,token.sourceLang,token.targetLang,context,rebuilt?(opt.asrRebuild===true?"rollup-extended-1":"rollup-safe-1"):false,ai?[cfg.base,cfg.model]:null,xml]);
   const key="yt.loon.v3.cache."+hashString(fingerprint);
   let cache={until:Date.now()+604800000,items:{}};
   try {
@@ -740,6 +753,7 @@ function translate(opt, token) {
   let lastFailure=opt.engine==="deepseek"&&!ai?"config":"none";
   const began=started;
   const aiDeadline=began+(strict?4500:3100);
+  const aiParallel=rebuild?3:2;
   function flush() {
     if (closed || finished) return;
     closed=true;
@@ -748,7 +762,7 @@ function translate(opt, token) {
     }
     const count=rows.filter(r=>r.translation).length;
     console.log("YT captions: translated="+count+"/"+rows.length+" batches="+calls+" ai="+aiCount+" google="+googleCount);
-    const useOutput = count>0 && (!strict || count===rows.length) && Date.now()<deadline;
+    const useOutput = count>0 && Date.now()<deadline;
     const output = useOutput ? render(xml,rows,opt) : "";
     record("caption",{requested:(strict || opt.engine==="deepseek")?"deepseek":"google",
       actual:!output?"original":aiCount?"deepseek":googleCount?"google":count?"cache":"original",
@@ -756,7 +770,8 @@ function translate(opt, token) {
       batches:calls,cues:rows.length,translated:count,failed:rows.length-count,cache_hits:cacheHits,
       style:opt.style!==false, pen_refs:(output.match(/<s ac="0" p="/g)||[]).length,
       strict, style_probe:opt.style!==false && opt.styleDiagnostic===true, asr_rebuild:!!rebuild, timeline:!!output && rebuild && rows.some(r=>r.translation && r.lastId>r.id),
-      asr_events:token.asr?originalCount:0, segments:rows.length, deduplicated:originalCount-rows.length});
+      asr_events:rebuild?originalCount:0, asr_append:rebuild?appendEvents:0, asr_timed:rebuild?timedEvents:0,
+      segments:rows.length, deduplicated:originalCount-rows.length});
     if (!output || Date.now()>=deadline) return end();
     const headers=Object.assign({},$response.headers);
     normalizeHeaders(headers);
@@ -770,8 +785,12 @@ function translate(opt, token) {
   function pump() {
     if (closed || finished) return;
     if (Date.now()>=deadline-100) return flush();
-    if (!strict && useAI && Date.now()>=aiDeadline) fallback([]);
-    while (queue.length && active<(useAI?2:4) && !closed && calls<32) {
+    if (useAI && Date.now()>=aiDeadline-1450) {
+      if (strict) queue=[];
+      else if (!active || Date.now()>=aiDeadline) fallback([]);
+    }
+    while (queue.length && active<(useAI?aiParallel:4) &&
+        (!useAI || !calls || Date.now()<aiDeadline-1450) && !closed && calls<32) {
       const job=queue.shift(), isAI=useAI;
       active++; calls++;
       const complete=(values,reason)=>{
@@ -780,7 +799,8 @@ function translate(opt, token) {
         if (!values) lastFailure=reason||"transport";
         if (!values && isAI) {
           if (!strict) console.log("YT captions: AI fallback to Google");
-          if (strict) queue=[]; else fallback(job);
+          if (!strict) fallback(job);
+          else if (/^(?:budget|auth)/.test(reason||"")) queue=[];
         } else if (values) {
           if (isAI) aiCount+=values.length; else googleCount+=values.length;
           [].concat(...job).forEach((r,i)=>{
@@ -794,7 +814,7 @@ function translate(opt, token) {
         pump();
       };
       if (isAI) deepseek(cfg,job,rows,Math.max(1,aiDeadline-Date.now()),complete);
-      else google(job,token.sourceLang,Math.min(3200,Math.max(1,deadline-150-Date.now())),complete);
+      else google(job,token.sourceLang,Math.min(4000,Math.max(1,deadline-150-Date.now())),complete);
     }
     if (!active) flush();
   }
