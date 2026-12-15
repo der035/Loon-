@@ -23,10 +23,10 @@ telemetryLevel = select,"detail","summary",type=string,tag=遥测等级
 telemetryToken = input,"",type=string,tag=本地遥测写入凭证
 
 [Script]
-http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/f90bb223027df52ad6457537e6f59abaa88e63dd/yt.js,argument={mode,autoTranslate,telemetry,telemetryLevel,telemetryToken},timeout=3,tag=YT字幕请求
-http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/f90bb223027df52ad6457537e6f59abaa88e63dd/yt.js,argument={mode,engine,context,base,model,apiKey,style,size,order,autoTranslate,autoCC,asrRebuild,styleDiagnostic,telemetry,telemetryLevel,telemetryToken},requires-body=true,timeout=12,tag=YT字幕响应
+http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js?v=3.0.7,argument={mode,autoTranslate,telemetry,telemetryLevel,telemetryToken},timeout=3,tag=YT字幕请求
+http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js?v=3.0.7,argument={mode,engine,context,base,model,apiKey,style,size,order,autoTranslate,autoCC,asrRebuild,styleDiagnostic,telemetry,telemetryLevel,telemetryToken},requires-body=true,timeout=12,tag=YT字幕响应
 
-cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/f90bb223027df52ad6457537e6f59abaa88e63dd/yt.js", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
+cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js?v=3.0.7", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
 
 [Mitm]
 hostname = www.youtube.com
