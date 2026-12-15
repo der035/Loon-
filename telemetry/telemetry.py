@@ -15,19 +15,19 @@ STATE = Path(os.environ.get("YT_TELEMETRY_STATE", Path.home() / ".local/state/yt
 RETENTION = 7 * 86400
 MAX_ROWS = 20000
 CHOICES = {
-    "stage": "request response caption batch api settlement probe",
+    "stage": "request response caption batch api settlement probe budget selftest cron_check",
     "mode": "observe single dual",
     "format": "srv3 other",
     "kind": "asr manual unknown",
     "requested": "google deepseek",
     "actual": "google deepseek cache original",
-    "reason": "none timeout transport http parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store budget_hour budget_unavailable unsupported internal",
+    "reason": "none timeout transport http auth rate_limit parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store budget_hour budget_unavailable unsupported internal",
     "gate": "active inactive armed",
 }
 NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events "
                "deduplicated segments pen_refs prompt_tokens completion_tokens "
-               "cached_tokens cost_microusd cost_microcny remaining_microcny").split())
-FLAGS = {"matched", "auto_translate", "auto_cc", "style", "timeline", "strict", "style_probe", "asr_rebuild", "native_track"}
+               "cached_tokens cost_microusd cost_microcny remaining_microcny queued_items").split())
+FLAGS = {"selftest", "chinese", "matched", "auto_translate", "auto_cc", "style", "timeline", "strict", "style_probe", "asr_rebuild", "native_track"}
 VERSION = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
 MODELS = {"deepseek-v4.1-flash-1214", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
 REPORTS = {
@@ -151,7 +151,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit, since=None, version="3.0.7"):
+def report(command, trace, limit, since=None, version="3.0.9"):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -210,7 +210,7 @@ def main():
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
     parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
-    parser.add_argument("--version", default="3.0.7")
+    parser.add_argument("--version", default="3.0.9")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":

@@ -1,6 +1,6 @@
 #!name = YouTube 字幕诊断与翻译 V3 实验版
 #!desc = 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
-#!version = 3.0.8
+#!version = 3.0.9
 #!system = iOS
 
 [Argument]
@@ -27,6 +27,8 @@ request if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then scrip
 response if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/dc05e5e523fd9868ab62ea03a2365719bae89731/yt.js", {${mode}, ${engine}, ${context}, ${base}, ${model}, ${apiKey}, ${style}, ${size}, ${order}, ${autoTranslate}, ${autoCC}, ${asrRebuild}, ${styleDiagnostic}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with requires_body=true, timeout=12, tag="YT字幕响应"
 
 cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/dc05e5e523fd9868ab62ea03a2365719bae89731/yt.js", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
+
+generic then script("https://raw.githubusercontent.com/der035/Loon-/dc05e5e523fd9868ab62ea03a2365719bae89731/yt.js", {${apiKey}, ${base}, ${model}, ${telemetry}, ${telemetryToken}}) with timeout=12, tag="YT DeepSeek 自检"
 
 [Mitm]
 hostname = www.youtube.com

@@ -48,7 +48,7 @@ for(const line of hooks){
  assert(params.includes("${mode}"));
 }
 assert(hooks[1].includes("requires_body=true"));
-assert.equal(pluginText.match(/https:\/\/raw.githubusercontent.com[^"]+/g).length,3);
+assert.equal(pluginText.match(/https:\/\/raw.githubusercontent.com[^"]+/g).length,4);
 
 const secret=require("crypto").randomBytes(18).toString("hex");
 const cfg={mode:"dual",engine:"deepseek",telemetryToken:"a".repeat(64),apiKey:secret,base:"https://api.deepseek.com",model:"deepseek-flash"};
@@ -272,3 +272,40 @@ assert.equal(noBudgetNetwork.completedAt,0);
 const invalidInput=check({...auto,...telemetryConfig},"ok","<html>failed</html>");
 assert.equal(invalidInput.result,undefined);
 assert.equal(invalidInput.cloud.length,0);
+
+function runSelfTest(grant, apiStatus, collector){
+  const requests=[],timers=[],done=[];
+  store.delete(outboxKey);
+  js.runInNewContext({$argument:{...cfg,...telemetryConfig},$persistentStore:{read:k=>store.get(k),
+    write:(v,k)=>{store.set(k,v);return true}},$httpClient:{post:(o,cb)=>{
+      requests.push(o);
+      if(o.url.endsWith("/reserve"))cb(null,{status:grant},JSON.stringify({remaining_microcny:990000,reserved_microcny:10000}));
+      if(o.url.endsWith("/settle"))cb(null,{status:200},'{"remaining_microcny":999990,"cost_microcny":10}');
+      if(o.url.endsWith("/chat/completions"))cb(null,{status:String(apiStatus)},JSON.stringify({
+        model:"deepseek-v4.1-flash-1214",usage:{prompt_tokens:60,completion_tokens:12,prompt_cache_hit_tokens:0},
+        choices:[{finish_reason:"stop",message:{content:'{"translations":[{"id":0,"text":"早班列车准时到站。"}]}'}}]
+      }));
+      if (o.url.endsWith("/events") && collector) cb(null,{status:collector});
+    }},setTimeout:(f,t)=>timers.push([t,f]),$done:r=>done.push(r)});
+  for(const [,f] of timers)f();
+  assert.equal(done.length,1);
+  return {requests,result:done[0],queue:JSON.parse(store.get(outboxKey)||"[]").flatMap(x=>x.events)};
+}
+const self=runSelfTest(200,200,204);
+assert(self.result.title.includes("3.0.9") && self.result.content.includes("中文成功"));
+const submitted=self.requests.find(x=>x.url.endsWith("/events"));
+const observed=JSON.parse(submitted.body);
+assert(observed.every(x=>x.selftest) && !submitted.body.includes("早班列车") && !submitted.body.includes(secret));
+assert.equal(observed.find(x=>x.stage==="budget").status,200);
+assert.equal(observed.find(x=>x.stage==="batch").prompt_tokens,60);
+assert.equal(self.queue.length,1);
+assert.equal(self.queue[0].stage,"cron_check");
+assert.equal(runCron(true).length,1);
+const denied=runSelfTest(429,200,204);
+assert(denied.result.content.includes("budget_hour"));
+assert(!denied.requests.some(x=>x.url.endsWith("/chat/completions")));
+const badKey=runSelfTest(200,401,204);
+assert(badKey.result.content.includes("DeepSeek 401") && !badKey.result.content.includes("中文成功"));
+const noCollector=runSelfTest(200,200,0);
+assert(noCollector.result.content.includes("中文成功") && noCollector.result.content.includes("未确认"));
+assert(noCollector.queue.some(x=>x.stage==="selftest"));

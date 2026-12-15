@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.8", algorithm = "4";
+  const version = "3.0.9", algorithm = "4";
   let config = {};
   const diagnostics = [];
   let trace, finished = false;
@@ -10,7 +10,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
   const telemetryKey = "yt.loon.v3.telemetry.outbox";
   const settlementKey = "yt.loon.v3.budget.hourly.settlements";
   let telemetryToken = "", cloudEnabled = false, telemetry = false;
-  let remaining;
+  let remaining, manual=false;
   function randomID() {
     return Array.from({length:8}, ()=>
       Math.floor(Math.random()*65536).toString(16).padStart(4,"0")).join("");
@@ -23,9 +23,9 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       callback(err,res,data);
     };
     try {
-      setTimeout(()=>finish(true),timeout);
+      setTimeout(()=>finish("deadline"),timeout);
       $httpClient.post({url:cloudURL+path,timeout,"auto-redirect":false,"auto-cookie":false,insecure:false,
-        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/3.0.8",
+        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/3.0.9",
           Authorization:"Bearer "+telemetryToken},body:JSON.stringify(value)},finish);
     } catch (_) { finish(true); }
   }
@@ -33,6 +33,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     if (diagnostics.length >= 64) return;
     if (!trace) trace=randomID();
     const event=Object.assign({trace,event_id:randomID(),occurred_ms:Date.now(),version,algorithm,stage},fields);
+    if (manual) event.selftest=true;
     if (Number.isInteger(remaining)) event.remaining_microcny=remaining;
     diagnostics.push(event);
   }
@@ -50,7 +51,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
           const updated=receipt.remaining_microcny;
           if (Number.isInteger(updated)) remaining=updated;
           if (Number.isInteger(receipt.cost_microcny))
-            record("settlement",{trace:entry.trace,event_id:entry.value.id,actual:"deepseek",
+            record("settlement",{trace:entry.trace,event_id:entry.value.id,selftest:!!entry.selftest,actual:"deepseek",
               model:entry.value.model,cost_microcny:receipt.cost_microcny});
           $persistentStore.write(JSON.stringify(readSettlements().filter(x=>x.value.id!==entry.value.id)),settlementKey);
         } catch (_) {}
@@ -59,7 +60,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     });
   }
   function settleLater(value) {
-    const entry={at:Date.now(),trace,value};
+    const entry={at:Date.now(),trace,selftest:manual,value};
     try { $persistentStore.write(JSON.stringify(readSettlements().concat(entry).slice(-96)),settlementKey); } catch (_) {}
     sendSettlement(entry,()=>{});
   }
@@ -105,25 +106,68 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     cloudPost("/v1/events",events,3600,(err,res)=>complete(!err && Number(res && res.status)===204));
   }
 
+  function enqueue(events) {
+    if (!telemetry || !events.length) return false;
+    try {
+      const queue = outbox(), unsent=events.slice();
+      while (unsent.length)
+        queue.push({id:randomID(),at:Date.now(),attempts:0,events:unsent.splice(0,8)});
+      return !!$persistentStore.write(JSON.stringify(queue.slice(-32)),telemetryKey);
+    } catch (_) { return false; }
+  }
+
   function end(result) {
     if (finished) return;
     finished = true;
-    try {
-      if (telemetry && diagnostics.length) {
-        const queue = outbox();
-        const unsent=diagnostics.slice();
-        while (unsent.length)
-          queue.push({id:randomID(),at:Date.now(),attempts:0,events:unsent.splice(0,8)});
-        $persistentStore.write(JSON.stringify(queue.slice(-32)),telemetryKey);
-      }
-    } catch (_) {}
+    enqueue(diagnostics);
     $done(result || {});
+  }
+
+  function selfTest() {
+    manual=true;
+    const began=Date.now();
+    const cfg={
+      base:String(config.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
+      model:String(config.model||"deepseek-flash").trim(),
+      key:typeof config.apiKey==="string"?config.apiKey.trim():""
+    };
+    const queuedBefore=telemetry?(() => { try { return outbox().length; } catch (_) { return 0; } })():0;
+    const finish=(values,reason)=>{
+      const chinese=!!values && /[\u3400-\u9fff]/.test(values[0]);
+      const result=chinese?"none":reason==="none"?"parse":reason;
+      record("selftest",{actual:chinese?"deepseek":"original",reason:result,chinese,
+        elapsed_ms:Date.now()-began,queued_items:queuedBefore});
+      const budget=diagnostics.find(row=>row.stage==="budget");
+      const api=diagnostics.find(row=>row.stage==="batch");
+      const show=posted=>{
+        const queueProbe=Object.assign({},diagnostics.find(row=>row.stage==="selftest"),{
+          stage:"cron_check",event_id:randomID(),occurred_ms:Date.now()
+        });
+        const queued=enqueue(posted===204?[queueProbe]:diagnostics.concat(queueProbe));
+        finished=true;
+        const budgetText=budget?(budget.status||budget.reason):"未请求";
+        const apiText=api?(api.status||api.reason):"未请求";
+        const model=api ? (api.provider_model||api.model||cfg.model) : cfg.model;
+        const tokens=api && Number.isInteger(api.prompt_tokens) && Number.isInteger(api.completion_tokens) ?
+          " Token "+api.prompt_tokens+" / "+api.completion_tokens+(Number.isInteger(api.cached_tokens)?"，缓存 "+api.cached_tokens:""):"";
+        const content="预算 "+budgetText+"；DeepSeek "+apiText+"；"+model+tokens+
+          "；API "+(api?api.elapsed_ms:"–")+" ms；"+(chinese?"中文成功":result)+
+          "；收件 "+(posted||"未确认")+"；队列 "+(queued?"已写入":"未写入")+
+          "；trace "+trace;
+        $done({title:"YT DeepSeek 自检 "+version,content});
+      };
+      if (!telemetry) return show(0);
+      cloudPost("/v1/events",diagnostics,2700,(err,res)=>show(Number(res && res.status)||0));
+    };
+    if (!/^[\x21-\x7e]+$/.test(cfg.key)) return finish(null,"config");
+    const cue={id:0,pos:0,text:"The morning train arrived on time."};
+    deepseek(cfg,[[cue]],[cue],7000,finish);
   }
   let started, deadline;
   function fail() {
     try {
-      if (!finished) record("caption",{actual:"original",reason:"internal"});
-    } finally { end(); }
+      if (!finished) record(manual?"selftest":"caption",{actual:"original",reason:"internal"});
+    } finally { end(manual?{title:"YT DeepSeek 自检 "+version,content:"脚本异常；trace "+(trace||"–")}:undefined); }
   }
   try {
     const arg = typeof $argument === "undefined" ? null : $argument;
@@ -131,7 +175,8 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     telemetryToken=typeof config.telemetryToken==="string"?config.telemetryToken.trim():"";
     cloudEnabled=/^[a-f0-9]{64}$/.test(telemetryToken);
     telemetry=cloudEnabled && (config.telemetry===true || config.telemetry==="true");
-    if (typeof $request === "undefined" || !$request) return tick();
+    if (typeof $request === "undefined" || !$request)
+      return Object.prototype.hasOwnProperty.call(config,"apiKey") ? selfTest() : tick();
     started=Date.now();
     deadline=started+5500;
     const url = $request.url;
@@ -413,14 +458,20 @@ function google(groups, source, timeout, done) {
 }
 
 function reserveDeepSeek(model, input, output, done) {
-  if (!cloudEnabled) return done(null,"budget_unavailable");
-  const id=randomID();
+  if (!cloudEnabled) {
+    if (manual) record("budget",{status:0,reason:"config"});
+    return done(null,"budget_unavailable");
+  }
+  const id=randomID(), began=Date.now();
   cloudPost("/v1/budget/reserve",{id,model,input,output},1000,(err,res,data)=>{
     if (finished) return;
     let reply;
     try { reply=JSON.parse(data || "{}"); } catch (_) { reply={}; }
     if (Number.isInteger(reply.remaining_microcny)) remaining=reply.remaining_microcny;
-    if (Number(res && res.status)===429) return done(null,"budget_hour");
+    const status=Number(res && res.status)||0;
+    if (manual) record("budget",{status,elapsed_ms:Date.now()-began,reason:status===200 && Number.isInteger(reply.reserved_microcny)?"none":
+      status===429?"budget_hour":status===401||status===403?"auth":status?"http":err==="deadline"?"timeout":"transport"});
+    if (status===429) return done(null,"budget_hour");
     if (err || Number(res && res.status)!==200 || !Number.isInteger(reply.reserved_microcny))
       return done(null,"budget_unavailable");
     try { done(id); } catch (_) { fail(); }
@@ -456,7 +507,7 @@ function deepseek(cfg,groups,rows,timeout,done) {
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
     body},(err,res,data,deadline)=>{
       let result = null, usage = {}, providerModel;
-      if (!err && res && res.status===200) {
+      if (!err && Number(res && res.status)===200) {
         try {
           const payload = JSON.parse(data);
           usage = payload.usage || {};
@@ -468,7 +519,8 @@ function deepseek(cfg,groups,rows,timeout,done) {
         } catch (_) {}
       }
       const detail = {requested:"deepseek",actual:"deepseek",status:Number(res && res.status)||0,
-        reason:result?"none":deadline?"timeout":err?"transport":res && res.status===200?"parse":"http"};
+        reason:result?"none":deadline?"timeout":err?"transport":Number(res && res.status)===200?"parse":
+          [401,403].includes(Number(res && res.status))?"auth":Number(res && res.status)===429?"rate_limit":"http"};
       detail.elapsed_ms=Date.now()-sentAt;
       if (providerModel) detail.provider_model=providerModel;
       if (["deepseek-flash","deepseek-v4-flash","deepseek-v4-pro","deepseek-chat","deepseek-reasoner"].includes(cfg.model))
