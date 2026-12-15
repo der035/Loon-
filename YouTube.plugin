@@ -1,0 +1,13 @@
+#!name = YouTube 字幕诊断与翻译
+#!desc = 默认 observe 仅记录状态。确认自动翻译 429 后选 single 简中或 dual 双语。翻译时字幕文本发送至 Google 免费接口。禁用插件即可回滚。
+#!system = iOS
+
+[Argument]
+mode = select,"observe","single","dual",type=string,tag=字幕模式
+
+[Script]
+http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/yt-timedtext-v1/yt.js,argument={mode},timeout=3,tag=YT字幕请求
+http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/yt-timedtext-v1/yt.js,argument={mode},requires-body=true,timeout=12,tag=YT字幕响应
+
+[Mitm]
+hostname = www.youtube.com
