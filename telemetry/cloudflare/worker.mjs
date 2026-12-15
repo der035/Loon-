@@ -1,3 +1,5 @@
+export { HourBudget } from "./budget.mjs";
+
 const path = "/v1/events";
 
 function reply(status) {
@@ -7,7 +9,8 @@ function reply(status) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || url.pathname !== path || url.search) return reply(404);
+    const budget = ["/v1/budget/reserve", "/v1/budget/settle"].includes(url.pathname);
+    if (request.method !== "POST" || (!budget && url.pathname !== path) || url.search) return reply(404);
 
     const token = request.headers.get("Authorization") || "";
     if (!env.WRITE_TOKEN || !/^Bearer [0-9a-f]{64}$/.test(token)) return reply(401);
@@ -33,6 +36,10 @@ export default {
         length += value.length;
       }
       if (length === 0) return reply(400);
+      if (budget) {
+        const ledger=env.HOURLY_BUDGET.get(env.HOURLY_BUDGET.idFromName("youtube-v3"));
+        return await ledger.fetch(new Request(url,{method:"POST",body:body.subarray(0,length)}));
+      }
       const response = await env.TELEMETRY_ORIGIN.fetch("http://127.0.0.1:18943" + path, {
         method: "POST",
         headers: {"Authorization": token, "Content-Type": "application/json"},

@@ -13,5 +13,21 @@
       "binding": "TELEMETRY_ORIGIN",
       "service_id": "01a27772-c774-7791-83af-08dcb50f5648"
     }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "HOURLY_BUDGET",
+        "class_name": "HourBudget"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "hourly-cap-v1",
+      "new_sqlite_classes": [
+        "HourBudget"
+      ]
+    }
   ]
 }

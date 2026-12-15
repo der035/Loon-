@@ -40,7 +40,7 @@ for(const l of fs.readFileSync("YouTube.plugin","utf8").split("\n").filter(l=>l.
 }
 
 const secret=require("crypto").randomBytes(18).toString("hex");
-const cfg={mode:"dual",engine:"deepseek",dailyTokens:1000000,apiKey:secret,base:"https://api.deepseek.com",model:"deepseek-flash",budgetPlan:"daily-monthly"};
+const cfg={mode:"dual",engine:"deepseek",telemetryToken:"a".repeat(64),apiKey:secret,base:"https://api.deepseek.com",model:"deepseek-flash"};
 const fixture='<timedtext format="3"><head><pen id="4" sz="100"/></head><body>'+
  ['I was','going home.','She left','and came back','later.'].map((t,i)=>
  '<p t="'+(i*1000+(i===4?2000:0))+'" d="890" w="1"><s t="0">'+t+'</s></p>').join("")+
@@ -49,14 +49,21 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  if(!keep)for(const k of store.keys())if(k.includes("cache"))store.delete(k);
  if(!opt.keepBudget)store.delete("yt.loon.v3.budget.cny");
  if (!opt.autoTranslate) assert.equal(run(opt.mode).response.status,302);
- const out=[],requests=[],events=[];
+ const out=[],requests=[],events=[],cloud=[];
  let clock=0,parallel=0,peak=0,completedAt;
  const epoch=Date.now();
  class Clock extends Date {static now(){return epoch+clock}}
  const later=(f,t)=>events.push([clock+t,f]);
  function handle(o,cb){
+   if (o.url.includes("workers.dev")) {
+     cloud.push(o);
+     if (o.url.endsWith("/reserve") && kind!=="budget-offline")
+       cb(null,{status:kind==="budget-full"?429:200},JSON.stringify({remaining_microcny:990000,reserved_microcny:10000}));
+     if (o.url.endsWith("/settle"))
+       cb(null,{status:200},JSON.stringify({remaining_microcny:999449,cost_microcny:551}));
+     return;
+   }
    requests.push(o);parallel++;peak=Math.max(peak,parallel);
-   assert(!o.url.includes("workers.dev"),"caption runtime attempted telemetry network I/O");
    const ai=o.url.includes("api.deepseek.com");
    let reply,status=200;
    if(ai){
@@ -99,7 +106,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  assert(!JSON.stringify([out,logs,[...store]]).includes(secret));
  const result=out[0].body;
  if(result && !opt.asrRebuild && !opt.styleDiagnostic)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
- return {result,requests,peak,completedAt,response:out[0]};
+ return {result,requests,cloud,peak,completedAt,response:out[0]};
 }
 const inputs=o=>JSON.parse(JSON.parse(o.body).messages[1].content);
 let a=check(cfg);
@@ -162,11 +169,12 @@ assert(offline.result.includes("谷0") && offline.requests.length===1);
 assert.equal(offline.completedAt,20);
 console.log("PASS: original track, Chinese bypass, observe, AI Strict, ASR, style diagnostic, telemetry timeout");
 
-const capped=check({...cfg,dailyTokens:1},"ok");
+const capped=check(cfg,"budget-full");
 assert.equal(capped.requests.length,1);
-assert(capped.requests.every(o=>o.url.includes("translate.googleapis.com")));
-assert.equal(check({...cfg,engine:"ai-strict",dailyTokens:0},"ok").requests.length,0);
-assert(!check({...cfg,engine:"ai-strict",dailyTokens:0},"ok").result);
+assert(capped.requests[0].url.includes("translate.googleapis.com"));
+assert.equal(check({...cfg,engine:"ai-strict"},"budget-full").requests.length,0);
+assert.equal(check({...cfg,engine:"ai-strict"},"budget-offline").completedAt,1000);
+assert(!check({...cfg,engine:"ai-strict"},"budget-full").result);
 assert(a.requests.every(o=>o.insecure===false));
 
 assert(check(auto,"ok",body,false,clean.replace("&format=srv3","")).result.includes("谷0"));
@@ -201,28 +209,6 @@ assert.equal(runCron(true).length,0);
 assert(check({...auto,...telemetryConfig},"ok",body).result.includes("谷0"));
 assert.equal(runCron(true).length,1);
 assert.equal(runCron(true).length,0);
-const budgetStatus=(opts)=> {
-  store.delete(outboxKey);
-  const r=check({...cfg,engine:"ai-strict",...telemetryConfig,...opts},"ok");
-  assert.equal(r.requests.length,0);
-  const queued=JSON.parse(store.get(outboxKey)).flatMap(item=>item.events);
-  return queued.find(e=>e.stage==="caption").reason;
-};
-assert.equal(budgetStatus({budgetPlan:"off"}),"budget_unconfigured");
-assert.equal(budgetStatus({dailyTokens:1}),"budget_estimate");
-assert.equal(budgetStatus({model:"other"}),"budget_unsupported_model");
-const date=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-const ledger={date,month:date.slice(0,7),today:0,tokens:0,monthly:0,pilot:0};
-for(const [field,value,mode,reason] of [
-  ["today",500000,"daily-monthly","budget_day"],["monthly",10000000,"daily-monthly","budget_month"],
-  ["pilot",500000,"pilot","budget_pilot"],["today","invalid","daily-monthly","budget_store"],
-]){
-  store.set("yt.loon.v3.budget.cny",JSON.stringify({...ledger,[field]:value}));
-  assert.equal(budgetStatus({budgetPlan:mode,keepBudget:true}),reason);
-}
-
-assert.equal(budgetStatus({dailyTokens:0,dailyCny:0.001}),"budget_estimate");
-assert.equal(budgetStatus({dailyTokens:0,dailyCny:0.51}),"budget_invalid");
 const yuan=check({...cfg,engine:"ai-strict",dailyTokens:0,dailyCny:0.5},"slow");
 assert.equal(yuan.requests.length,1);
 assert(yuan.result.includes("译0"));
@@ -238,26 +224,26 @@ const compressed=check({...auto,headers:{"CONTENT-LENGTH":"555","content-Encodin
 assert(!Object.keys(compressed.response.headers).some(k=>/^(content-length|etag)$/i.test(k)));
 assert.equal(compressed.response.headers["Content-Encoding"],"identity");
 
-const budgetKey="yt.loon.v3.budget.cny";
-const pilot={...cfg,engine:"ai-strict",budgetPlan:"pilot"};
-let settled=check(pilot,"usage");
+const legacyKey="yt.loon.v3.budget.cny";
+store.set(legacyKey,JSON.stringify({pilot:500000}));
+const paid={...cfg,engine:"ai-strict",keepBudget:true,budgetPlan:"off",dailyTokens:0};
+const settled=check(paid,"usage");
 assert.equal(settled.requests.length,1);
 assert(settled.result.includes("译0"));
-const charged=JSON.parse(store.get(budgetKey));
-assert.equal(charged.pilot,551);
-assert.equal(charged.today,551);
-assert.equal(charged.monthly,551);
-assert.equal(charged.tokens,150);
+assert.equal(JSON.parse(store.get("yt.loon.v3.budget.archive")).pilot,500000);
+assert.equal(store.get(legacyKey),null);
+const grant=JSON.parse(settled.cloud.find(o=>o.url.endsWith("/reserve")).body);
+const receipt=JSON.parse(settled.cloud.find(o=>o.url.endsWith("/settle")).body);
+assert.equal(grant.id,receipt.id);
+assert.deepEqual([receipt.input,receipt.cached,receipt.output],[100,25,50]);
+assert(!JSON.stringify(settled.cloud).includes(secret));
 const chargeCacheKey=[...store.keys()].find(k=>k.includes("cache"));
 const chargeCache=JSON.parse(store.get(chargeCacheKey));
 delete chargeCache.items[1];
 store.set(chargeCacheKey,JSON.stringify(chargeCache));
-settled=check({...pilot,keepBudget:true},"usage",fixture,true);
-assert.deepEqual(inputs(settled.requests[0]).groups.flat().map(r=>r.id),[1]);
-assert.equal(JSON.parse(store.get(budgetKey)).pilot,1102);
-check(pilot,"timeout");
-assert(JSON.parse(store.get(budgetKey)).pilot>551);
+const partial=check(paid,"usage",fixture,true);
+assert.deepEqual(inputs(partial.requests[0]).groups.flat().map(r=>r.id),[1]);
 check({mode:"dual"},"ok",fixture);
-const strictAfterGoogle=check(pilot,"usage",fixture,true);
+const strictAfterGoogle=check(paid,"usage",fixture,true);
 assert.equal(strictAfterGoogle.requests.length,1);
 assert(strictAfterGoogle.result.includes("译0") && !strictAfterGoogle.result.includes("谷0"));

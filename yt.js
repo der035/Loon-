@@ -2,26 +2,87 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.6", algorithm = "4";
+  const version = "3.0.7", algorithm = "4";
   const config = typeof $argument === "object" && $argument || {};
   const diagnostics = [];
   let trace, finished = false;
-  function record(stage, fields) {
-    if (diagnostics.length >= 12) return;
-    if (!trace) trace = Array.from({length:8}, () =>
-      Math.floor(Math.random()*65536).toString(16).padStart(4,"0")).join("");
-    diagnostics.push(Object.assign({trace, version, algorithm, stage}, fields));
-  }
+  const cloudURL = "https://aa-youtube-telemetry.aa-tools.workers.dev";
   const telemetryKey = "yt.loon.v3.telemetry.outbox";
+  const settlementKey = "yt.loon.v3.budget.hourly.settlements";
   const telemetryToken = typeof config.telemetryToken === "string" ? config.telemetryToken.trim() : "";
-  const telemetry = (config.telemetry === true || config.telemetry === "true") &&
-    /^[a-f0-9]{64}$/.test(telemetryToken);
+  const cloudEnabled = /^[a-f0-9]{64}$/.test(telemetryToken);
+  const telemetry = (config.telemetry === true || config.telemetry === "true") && cloudEnabled;
+  const acknowledged = new Set();
+  let remaining;
+  function randomID() {
+    return Array.from({length:8}, ()=>
+      Math.floor(Math.random()*65536).toString(16).padStart(4,"0")).join("");
+  }
+  function cloudPost(path, value, timeout, callback) {
+    let closed=false;
+    const finish=(err,res,data)=>{
+      if (closed) return;
+      closed=true;
+      callback(err,res,data);
+    };
+    setTimeout(()=>finish(true),timeout);
+    try {
+      $httpClient.post({url:cloudURL+path,timeout,"auto-redirect":false,"auto-cookie":false,insecure:false,
+        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/3.0.7",
+          Authorization:"Bearer "+telemetryToken},body:JSON.stringify(value)},finish);
+    } catch (_) { finish(true); }
+  }
+  function record(stage, fields) {
+    if (diagnostics.length >= 64) return;
+    if (!trace) trace=randomID();
+    const event=Object.assign({trace,event_id:randomID(),occurred_ms:Date.now(),version,algorithm,stage},fields);
+    if (Number.isInteger(remaining)) event.remaining_microcny=remaining;
+    diagnostics.push(event);
+    // Loon may end an in-flight upload at $done. Unacknowledged events are also queued.
+    if (telemetry) cloudPost("/v1/events",[event],2500,(err,res)=>{
+      if (!err && Number(res && res.status)===204) acknowledged.add(event.event_id);
+    });
+  }
+  function readSettlements() {
+    try {
+      const list=JSON.parse($persistentStore.read(settlementKey)||"[]");
+      return Array.isArray(list)?list.filter(x=>x && x.at>Date.now()-3600000):[];
+    } catch (_) { return []; }
+  }
+  function sendSettlement(entry, done) {
+    cloudPost("/v1/budget/settle",entry.value,1800,(err,res,data)=>{
+      if (!err && [200,404].includes(Number(res && res.status))) {
+        try {
+          const receipt=JSON.parse(data || "{}");
+          const updated=receipt.remaining_microcny;
+          if (Number.isInteger(updated)) remaining=updated;
+          if (Number.isInteger(receipt.cost_microcny))
+            record("settlement",{trace:entry.trace,event_id:entry.value.id,actual:"deepseek",
+              model:entry.value.model,cost_microcny:receipt.cost_microcny});
+          $persistentStore.write(JSON.stringify(readSettlements().filter(x=>x.value.id!==entry.value.id)),settlementKey);
+        } catch (_) {}
+      }
+      done();
+    });
+  }
+  function settleLater(value) {
+    const entry={at:Date.now(),trace,value};
+    try { $persistentStore.write(JSON.stringify(readSettlements().concat(entry).slice(-96)),settlementKey); } catch (_) {}
+    sendSettlement(entry,()=>{});
+  }
+  function tick() {
+    const list=cloudEnabled?readSettlements().slice(0,4):[];
+    let pending=list.length+1;
+    const done=()=>{if (--pending===0) end();};
+    for (const entry of list) sendSettlement(entry,done);
+    flushTelemetry(done);
+  }
   function outbox() {
     const saved = JSON.parse($persistentStore.read(telemetryKey) || "[]");
     return Array.isArray(saved) ? saved.filter(item => item && item.at > Date.now()-3600000) : [];
   }
-  function flushTelemetry() {
-    if (!telemetry) return $done({});
+  function flushTelemetry(done) {
+    if (!telemetry) return done();
     const ids = new Set();
     let events = [];
     try {
@@ -31,12 +92,12 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
         ids.add(item.id);
         events = joined;
       }
-    } catch (_) { return $done({}); }
-    if (!events.length) return $done({});
-    let done = false;
+    } catch (_) { return done(); }
+    if (!events.length) return done();
+    let sent = false;
     function complete(success) {
-      if (done) return;
-      done = true;
+      if (sent) return;
+      sent = true;
       try {
         const queue = outbox().filter(item=>{
           if (!ids.has(item.id)) return true;
@@ -46,18 +107,9 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
         });
         $persistentStore.write(JSON.stringify(queue),telemetryKey);
       } catch (_) {}
-      $done({});
+      done();
     }
-    setTimeout(()=>complete(false),4000);
-    try {
-      $httpClient.post({
-        url:"https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events",
-        timeout:3600, "auto-redirect":false, "auto-cookie":false, insecure:false,
-        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.6",
-          Authorization:"Bearer "+telemetryToken},
-        body:JSON.stringify(events)
-      },(err,res)=>complete(!err && res && Number(res.status)===204));
-    } catch (_) { complete(false); }
+    cloudPost("/v1/events",events,3600,(err,res)=>complete(!err && Number(res && res.status)===204));
   }
 
   function end(result) {
@@ -66,14 +118,22 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     try {
       if (telemetry && diagnostics.length) {
         const queue = outbox();
-        queue.push({id:trace+":"+Math.random(),at:Date.now(),attempts:0,events:diagnostics});
-        $persistentStore.write(JSON.stringify(queue.slice(-8)),telemetryKey);
+        const unsent=diagnostics.filter(event=>!acknowledged.has(event.event_id));
+        while (unsent.length)
+          queue.push({id:randomID(),at:Date.now(),attempts:0,events:unsent.splice(0,8)});
+        $persistentStore.write(JSON.stringify(queue.slice(-32)),telemetryKey);
       }
     } catch (_) {}
     $done(result || {});
   }
-  if (typeof $request === "undefined" || !$request) return flushTelemetry();
+  if (typeof $request === "undefined" || !$request) return tick();
   const started=Date.now(), deadline=started+5500;
+  try {
+    const legacy=$persistentStore.read("yt.loon.v3.budget.cny");
+    if (legacy && !$persistentStore.read("yt.loon.v3.budget.archive") &&
+        $persistentStore.write(legacy,"yt.loon.v3.budget.archive"))
+      $persistentStore.write(null,"yt.loon.v3.budget.cny");
+  } catch (_) {}
   function fail() {
     if (!finished) record("caption",{actual:"original",reason:"internal"});
     end();
@@ -148,7 +208,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
         response.body.length > 2000000) return end();
     if (token.trace && /^[a-f0-9]{32}$/.test(token.trace)) {
       trace = token.trace;
-      diagnostics[0].trace = trace;
+      // The earlier response event may already have been sent. Later stages use the linked trace.
     }
     token.asr = field("kind") === "asr";
     setTimeout(()=>{
@@ -355,58 +415,19 @@ function google(groups, source, timeout, done) {
   request(false);
 }
 
-function reserveDeepSeek(cfg, input, output) {
-  if (!["pilot","daily-monthly"].includes(cfg.budgetPlan) ||
-      (cfg.dailyCny===0 && cfg.dailyTokens===0)) return "budget_unconfigured";
-  if (!Number.isFinite(cfg.dailyCny) || cfg.dailyCny<0 || cfg.dailyCny>0.5 ||
-      (cfg.dailyCny===0 && (!Number.isSafeInteger(cfg.dailyTokens) || cfg.dailyTokens<0)))
-    return "budget_invalid";
-  const dailyCap = cfg.dailyCny>0 ? Math.floor(cfg.dailyCny*1000000) : 500000;
-  const tokenCap = cfg.dailyCny>0 ? Infinity : cfg.dailyTokens;
-  if (cfg.base!=="https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model))
-    return "budget_unsupported_model";
-  const tokens = input+output, cost = input*2+output*8;
-  if (tokens>tokenCap || cost>dailyCap) return "budget_estimate";
-  const date = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-  const month = date.slice(0,7);
-  const key = "yt.loon.v3.budget.cny";
-  // shortcut: local reservations, use a transactional ledger for a hard cross-runtime or multi-device cap.
-  try {
-    const old = JSON.parse($persistentStore.read(key)||"{}");
-    const spentToday = old.date===date ? old.today : 0;
-    const tokensToday = old.date===date ? old.tokens : 0;
-    const spentMonth = old.month===month ? old.monthly : 0;
-    const priorPilot = old.pilot ?? 0;
-    if (![spentToday,tokensToday,spentMonth,priorPilot].every(n=>Number.isSafeInteger(n)&&n>=0))
-      return "budget_store";
-    if (cfg.budgetPlan==="pilot" && priorPilot+cost>500000) return "budget_pilot";
-    if (spentMonth+cost>10000000) return "budget_month";
-    if (spentToday+cost>dailyCap || tokensToday+tokens>tokenCap) return "budget_day";
-    const entry = {date,month,today:spentToday+cost,tokens:tokensToday+tokens,
-      monthly:spentMonth+cost,pilot:priorPilot+(cfg.budgetPlan==="pilot"?cost:0)};
-    if (!$persistentStore.write(JSON.stringify(entry),key)) return "budget_store";
-    return {key,date,month,tokens,cost,pilot:cfg.budgetPlan==="pilot"};
-  } catch (_) { return "budget_store"; }
-}
-
-// Settle only a request reserved by this execution and only with provider-reported usage.
-function settleDeepSeek(reservation, tokens, cost) {
-  try {
-    const current=JSON.parse($persistentStore.read(reservation.key)||"{}");
-    const day=current.date===reservation.date, month=current.month===reservation.month;
-    if (![current.today,current.tokens,current.monthly,current.pilot].every(n=>Number.isSafeInteger(n)&&n>=0) ||
-        (day && (current.today<reservation.cost || current.tokens<reservation.tokens)) ||
-        (month && current.monthly<reservation.cost) ||
-        (reservation.pilot && current.pilot<reservation.cost)) return;
-    const delta=cost-reservation.cost;
-    if (day) {
-      current.today+=delta;
-      current.tokens+=tokens-reservation.tokens;
-    }
-    if (month) current.monthly+=delta;
-    if (reservation.pilot) current.pilot+=delta;
-    $persistentStore.write(JSON.stringify(current),reservation.key);
-  } catch (_) {}
+function reserveDeepSeek(model, input, output, done) {
+  if (!cloudEnabled) return done(null,"budget_unavailable");
+  const id=randomID();
+  cloudPost("/v1/budget/reserve",{id,model,input,output},1000,(err,res,data)=>{
+    if (finished) return;
+    let reply;
+    try { reply=JSON.parse(data || "{}"); } catch (_) { reply={}; }
+    if (Number.isInteger(reply.remaining_microcny)) remaining=reply.remaining_microcny;
+    if (Number(res && res.status)===429) return done(null,"budget_hour");
+    if (err || Number(res && res.status)!==200 || !Number.isInteger(reply.reserved_microcny))
+      return done(null,"budget_unavailable");
+    done(id);
+  });
 }
 
 function deepseek(cfg,groups,rows,timeout,done) {
@@ -423,10 +444,18 @@ function deepseek(cfg,groups,rows,timeout,done) {
   if (/^deepseek-(flash$|v4-)/.test(cfg.model)) payload.thinking={type:"disabled"};
   payload.max_tokens=Math.min(4096, Math.max(128, items.length*65));
   const body=JSON.stringify(payload);
-  const budget = reserveDeepSeek(cfg, body.length*3+128, payload.max_tokens);
-  if (typeof budget==="string") return done(null,budget);
+  if (cfg.base!=="https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model))
+    return done(null,"budget_unsupported_model");
+  const until=Date.now()+timeout;
+  reserveDeepSeek(cfg.model,body.length*3+256,payload.max_tokens,(id,reason)=>{
+    if (!id) {
+      record("api",{requested:"deepseek",actual:"original",reason,model:cfg.model});
+      return done(null,reason);
+    }
+    if (Date.now()>=until) return done(null,"timeout");
+    record("api",{requested:"deepseek",actual:"deepseek",reason:"none",model:cfg.model});
   const sentAt=Date.now();
-  send("post",{url:cfg.base+"/chat/completions",timeout,
+  send("post",{url:cfg.base+"/chat/completions",timeout:Math.max(1,until-Date.now()),
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
     body},(err,res,data,deadline)=>{
       let result = null, usage = {}, providerModel;
@@ -456,15 +485,12 @@ function deepseek(cfg,groups,rows,timeout,done) {
           Number.isInteger(detail.prompt_tokens) && Number.isInteger(detail.completion_tokens) &&
           (detail.cached_tokens===undefined || detail.cached_tokens<=detail.prompt_tokens)) {
         const cached = detail.cached_tokens ?? 0;
-        detail.cost_microcny=Math.ceil((detail.prompt_tokens-cached)*2 +
-          cached*0.04 + detail.completion_tokens*8);
-        detail.cost_microusd=Math.ceil((detail.prompt_tokens-cached)*0.3 +
-          cached*0.006 + detail.completion_tokens*1.2);
-        settleDeepSeek(budget,detail.prompt_tokens+detail.completion_tokens,detail.cost_microcny);
+        settleLater({id,model:cfg.model,input:detail.prompt_tokens,cached,output:detail.completion_tokens});
       }
-      if (config.telemetryLevel !== "summary" && diagnostics.length < 10) record("batch", detail);
+      record("batch", detail);
       done(result, detail.reason);
     });
+  });
 }
 
 // Collapse verified cumulative append updates only; ambiguous windows and offsets keep their original cues.
@@ -561,8 +587,7 @@ function translate(opt, token) {
   const cfg={
     base:String(opt.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
     model:String(opt.model||"deepseek-flash").trim(),
-    key:String(opt.apiKey||"").trim(),
-    dailyTokens:Number(opt.dailyTokens ?? 0), dailyCny:Number(opt.dailyCny ?? 0), budgetPlan:opt.budgetPlan
+    key:String(opt.apiKey||"").trim()
   };
   const strict=opt.engine==="ai-strict";
   const ai=(strict || opt.engine==="deepseek") && /^[\x21-\x7e]+$/.test(cfg.key) &&

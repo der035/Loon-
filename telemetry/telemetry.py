@@ -15,18 +15,18 @@ STATE = Path(os.environ.get("YT_TELEMETRY_STATE", Path.home() / ".local/state/yt
 RETENTION = 7 * 86400
 MAX_ROWS = 20000
 CHOICES = {
-    "stage": "request response caption batch",
+    "stage": "request response caption batch api settlement probe",
     "mode": "observe single dual",
     "format": "srv3 other",
     "kind": "asr manual unknown",
     "requested": "google deepseek",
     "actual": "google deepseek cache original",
-    "reason": "none timeout transport http parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store unsupported internal",
+    "reason": "none timeout transport http parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store budget_hour budget_unavailable unsupported internal",
     "gate": "active inactive armed",
 }
 NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events "
                "deduplicated segments pen_refs prompt_tokens completion_tokens "
-               "cached_tokens cost_microusd cost_microcny").split())
+               "cached_tokens cost_microusd cost_microcny remaining_microcny").split())
 FLAGS = {"matched", "auto_translate", "auto_cc", "style", "timeline", "strict", "style_probe", "asr_rebuild", "native_track"}
 VERSION = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
 MODELS = {"deepseek-v4.1-flash-1214", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
@@ -35,8 +35,8 @@ REPORTS = {
     "engines": ("actual, count(*) AS events", "actual IS NOT NULL", "actual"),
     "performance": ("avg(elapsed_ms) AS avg_ms, sum(translated) AS translated, sum(cues) AS cues", "stage='caption'"),
     "usage": ("model, sum(prompt_tokens) AS input, sum(cached_tokens) AS cached, "
-              "sum(completion_tokens) AS output, sum(cost_microusd) AS estimated_peak_microusd, sum(cost_microcny) AS estimated_peak_microcny",
-              "stage='batch' AND actual='deepseek'", "model"),
+              "sum(completion_tokens) AS output, sum(cost_microusd) AS estimated_peak_microusd, sum(cost_microcny) AS settled_microcny",
+              "stage IN ('batch','settlement') AND actual='deepseek'", "model"),
     "captions": ("sum(asr_events) AS asr, sum(deduplicated) AS deduplicated, sum(segments) AS segments",
                  "stage='caption'"),
     "style": ("style, pen_refs, count(*) AS events", "stage='caption'", "style, pen_refs"),
@@ -53,6 +53,10 @@ def valid(event):
         return False
     for key, value in event.items():
         if key == "trace":
+            continue
+        if key == "event_id" and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value):
+            continue
+        if key == "occurred_ms" and type(value) is int and 1_600_000_000_000 <= value < 4_000_000_000_000:
             continue
         if key in CHOICES and isinstance(value, str) and value in CHOICES[key].split():
             continue
@@ -74,6 +78,9 @@ def collect(token):
     database.execute("PRAGMA auto_vacuum=FULL")
     database.execute("CREATE TABLE IF NOT EXISTS event (id INTEGER PRIMARY KEY, received INTEGER, data TEXT)")
     database.execute("CREATE INDEX IF NOT EXISTS event_received ON event(received)")
+    database.execute("CREATE UNIQUE INDEX IF NOT EXISTS event_id_unique "
+                     "ON event(json_extract(data, '$.event_id')) "
+                     "WHERE json_extract(data, '$.event_id') IS NOT NULL")
     accepted = deque()
 
     def prune():
@@ -116,10 +123,16 @@ def collect(token):
             except (ValueError, TimeoutError, RecursionError):
                 return self.reply(400)
             with database:
-                database.executemany("INSERT INTO event(received, data) VALUES (?, ?)",
-                                     ((int(time.time()), json.dumps(event)) for event in events))
-            prune()
-            self.reply(204)
+                inserted = database.executemany("INSERT OR IGNORE INTO event(received, data) VALUES (?, ?)",
+                                     ((int(time.time()), json.dumps(event)) for event in events)).rowcount
+            try:
+                self.reply(204)
+            finally:
+                try:
+                    if inserted:
+                        (STATE / "share" / "pending").touch()
+                except OSError:
+                    pass
 
     class Collector(HTTPServer):
         def get_request(self):
@@ -138,7 +151,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit, since=None, version="3.0.3"):
+def report(command, trace, limit, since=None, version="3.0.7"):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -197,7 +210,7 @@ def main():
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
     parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
-    parser.add_argument("--version", default="3.0.3")
+    parser.add_argument("--version", default="3.0.7")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":
