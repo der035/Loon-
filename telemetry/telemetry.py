@@ -29,13 +29,13 @@ NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_
                "cached_tokens cost_microusd").split())
 FLAGS = {"matched", "auto_translate", "auto_cc", "style", "timeline", "strict"}
 VERSION = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
-MODELS = {"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
+MODELS = {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
 REPORTS = {
     "errors": ("reason", "reason IS NOT NULL AND reason != 'none'"),
     "engines": ("actual, count(*) AS events", "actual IS NOT NULL", "actual"),
     "performance": ("avg(elapsed_ms) AS avg_ms, sum(translated) AS translated, sum(cues) AS cues", "stage='caption'"),
     "usage": ("model, sum(prompt_tokens) AS input, sum(cached_tokens) AS cached, "
-              "sum(completion_tokens) AS output, sum(cost_microusd) AS microusd",
+              "sum(completion_tokens) AS output, sum(cost_microusd) AS estimated_peak_microusd",
               "stage='batch' AND actual='deepseek'", "model"),
     "captions": ("sum(asr_events) AS asr, sum(deduplicated) AS deduplicated, sum(segments) AS segments",
                  "stage='caption'"),

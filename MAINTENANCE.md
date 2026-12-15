@@ -48,3 +48,23 @@ python3 telemetry/telemetry.py trace TRACE
 - 实验版发布只更新 V3 分支。维护者更新版本、跑回归、记录提交、比对 GitHub raw 下载内容，最后集中实机验收。稳定订阅更新需要实机证据及用户确认。
 
 运行时输入、输出和缓存输入 Token 未提供。未运行 RTK Token 估算。
+
+## 3.0.1 公网联调 · 2026-12-15
+
+公网固定入口为 `https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events`。独立 Worker `aa-youtube-telemetry` 绑定独立 VPC Service `aa-youtube-telemetry-origin`，仅连接 `127.0.0.1:18943`。复用短信网关已验证的现有 Tunnel 和 Wrangler OAuth。未修改任何原有路由、应用或认证策略。Worker 禁用预览地址与可观测日志，且仅转发指定 POST 路径。写入凭证作为加密 Cloudflare Secret，SQLite 及健康接口仍只可本机访问。Cloudflare VPC 公测不另收费，Worker 请求仍按现有计划计算。
+
+验收 trace `f4192d81e7065a4465aa6f4cd45b72f0`。公网缺失/错误凭证 401、正确凭证 204、敏感字段 400、过大请求 413、读取与健康接口 404。源站仅本服务停机时 503，恢复后再写入 204，trace `f64840b5b3062ccb308d06fcd3e0cc9c`。EC20 公网仍返回原有 302 和 Access 流程，EC20、救援 Tunnel、Apple Asset Browser Tunnel 保持 active。Node VM 验证遥测请求无回调时输出字幕，真实手机端播放待验。整机未重启，服务停止与复启已实测。
+
+### Loon 一次性配置
+
+停用 V1/V2，刷新 V3 订阅，确认版本 3.0.1。开启「发送诊断」，从安全渠道把本机独立写入凭证填入「本地遥测写入凭证」。HTTPS 地址已内置。保持 Google 默认值，打开一段有英文 CC 的 YouTube 视频，不使用自动翻译菜单。维护者运行 `python3 telemetry/telemetry.py latest` 寻找实机 trace。凭证可从 Mini PC 本地 `~/.local/state/yt-telemetry/write-token` 复制到密码管理器等私密渠道。
+
+650 ms 为单次遥测等待上限，旧版 160 ms 在公网冷连接可能过短。脚本要求有效 TLS 证书。网络或 TLS 失败时保留正常字幕返回。Loon 文档定义插件对象参数的布尔及字符串类型，HTTP timeout 为毫秒；真实 iPhone 解析、端到端收件率和播放仍待验。参考 [Loon 插件参数](https://nsloon.app/docs/Plugin/) 和 [HTTP Client](https://nsloon.app/docs/Script/script_api/)。
+
+### DeepSeek 与 CC
+
+DeepSeek 官方当前给出的非推理模型 ID 是 `deepseek-flash`。日限额以 UTC 日期为边界，各批在发送前按 3 倍序列化字符数加配置的输出上限及 128 个接入预留记账。默认 0；无有效预算或存储失败时，deepseek 转 Google，ai-strict 保留原字幕。已验证预算不足的两种行为。此为手机端保守预留，同日不退预留，不能保证多脚本并发或多设备的硬限额，亦不等同于账单。官方 Flash 的成功 usage 可计算峰时费率估算，第三方地址与未识别模型仅记 Token。费率按 2026-12-15 官方价，峰时百万 Token 为缓存命中 0.006 美元、未命中 0.30、输出 1.20。参考 [DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)。现有 Bridge 项目的凭证未用。真实付费测试需要确认本项目专用 API 凭证及预算。
+
+Google 的 iOS 文档说明，YouTube 会延续在播放器中选择 CC 开关的状态，iOS「设置 → 辅助功能 → 字幕与隐藏式字幕」可开启 CC 与 SDH。实机先验证这一路径能否让后续视频自动发起字幕请求，同时核对手动关闭行为。插件 `autoCC` 仍仅为预留；没有播放器响应改写或新的 MITM 范围。参考 [YouTube iOS 字幕设置](https://support.google.com/youtube/answer/100078?co=GENIE.Platform%3DiOS)。
+
+Worker 按 `telemetry/cloudflare/wrangler.json` 部署。轮换时只在本机更换专用密钥文件并同步更新 Worker 的 `WRITE_TOKEN` Secret，然后重启项目服务、更新 Loon 本地凭证并重跑公网鉴权测试。停用 V3 可立即恢复原生通路；可再启用 V1 稳定订阅。任何回滚均无需变更现有 Tunnel。

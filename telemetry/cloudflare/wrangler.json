@@ -1,0 +1,17 @@
+{
+  "name": "aa-youtube-telemetry",
+  "account_id": "101cfb5dc6a082de31bf4b4408851824",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "vpc_services": [
+    {
+      "binding": "TELEMETRY_ORIGIN",
+      "service_id": "01a27772-c774-7791-83af-08dcb50f5648"
+    }
+  ]
+}

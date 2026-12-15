@@ -40,7 +40,7 @@ for(const l of fs.readFileSync("YouTube.plugin","utf8").split("\n").filter(l=>l.
 }
 
 const secret=require("crypto").randomBytes(18).toString("hex");
-const cfg={mode:"dual",engine:"deepseek",apiKey:secret,base:"https://example.org/v1/",model:"test-model"};
+const cfg={mode:"dual",engine:"deepseek",dailyTokens:1000000,apiKey:secret,base:"https://example.org/v1/",model:"test-model"};
 const fixture='<timedtext format="3"><head><pen id="4" sz="100"/></head><body>'+
  ['I was','going home.','She left','and came back','later.'].map((t,i)=>
  '<p t="'+(i*1000+(i===4?2000:0))+'" d="890" w="1"><s t="0">'+t+'</s></p>').join("")+
@@ -53,7 +53,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  const later=(f,t)=>events.push([clock+t,f]);
  function handle(o,cb){
    requests.push(o);parallel++;peak=Math.max(peak,parallel);
-   if (o.url==="https://logging.example/v1/events") return;
+   if (o.url==="https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events") return;
    const ai=o.url.includes("example.org");
    let reply,status=200;
    if(ai){
@@ -81,8 +81,8 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  assert.equal(out.length,1);
  for(const o of requests){
    assert.strictEqual(o["auto-redirect"],false);
-   if(o.url==="https://logging.example/v1/events"){
-     assert(o.timeout<=160);
+   if(o.url==="https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events"){
+     assert(o.timeout<=650);
      assert(!o.body.includes(secret) && !/SECRET|Hello world|https:/.test(o.body));
      assert(JSON.parse(o.body).every(row=>/^[a-f0-9]{32}$/.test(row.trace)));
    }else if(o.url.includes("example.org")){
@@ -151,7 +151,14 @@ const rollupResult=check({...auto,asrRebuild:true},"ok",rollup,false,clean+"&kin
 assert(rollupResult.includes('t="0" d="3200"') && !rollupResult.includes('t="800"'));
 assert.equal(rollupResult.match(/谷/g).length,1);
 assert(check({...auto,style:true,styleDiagnostic:true},"ok",fixture).result.includes('fc="#FF0000"'));
-const offline=check({...auto,telemetry:true,telemetryURL:"https://logging.example/v1/events",
+const offline=check({...auto,telemetry:true,
   telemetryToken:"a".repeat(64)},"ok",body);
 assert(offline.result.includes("谷0") && offline.requests.length===2);
 console.log("PASS: original track, Chinese bypass, observe, AI Strict, ASR, style diagnostic, telemetry timeout");
+
+const capped=check({...cfg,dailyTokens:1},"ok");
+assert.equal(capped.requests.length,1);
+assert(capped.requests.every(o=>o.url.includes("translate.googleapis.com")));
+assert.equal(check({...cfg,engine:"ai-strict",dailyTokens:0},"ok").requests.length,0);
+assert(!check({...cfg,engine:"ai-strict",dailyTokens:0},"ok").result);
+assert(a.requests.every(o=>o.insecure===false));
