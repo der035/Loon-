@@ -45,14 +45,15 @@ const fixture='<timedtext format="3"><head><pen id="4" sz="100"/></head><body>'+
  ['I was','going home.','She left','and came back','later.'].map((t,i)=>
  '<p t="'+(i*1000+(i===4?2000:0))+'" d="890" w="1"><s t="0">'+t+'</s></p>').join("")+
  '<p t="9000" d="12"><s> </s></p></body></timedtext>';
-function check(opt,kind,xml=fixture,keep=false){
+function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  if(!keep)for(const k of store.keys())if(k.includes("cache"))store.delete(k);
- assert.equal(run(opt.mode).response.status,302);
+ if (!opt.autoTranslate) assert.equal(run(opt.mode).response.status,302);
  const out=[],requests=[],events=[];
  let clock=0,parallel=0,peak=0;
  const later=(f,t)=>events.push([clock+t,f]);
  function handle(o,cb){
    requests.push(o);parallel++;peak=Math.max(peak,parallel);
+   if (o.url==="https://logging.example/v1/events") return;
    const ai=o.url.includes("example.org");
    let reply,status=200;
    if(ai){
@@ -73,14 +74,18 @@ function check(opt,kind,xml=fixture,keep=false){
    }
    later(()=>{parallel--;cb(null,{status},reply)},20);
  }
- js.runInNewContext({$request:{url:clean,method:"GET"},$response:{status:200,body:xml},$argument:opt,
+ js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:200,body:xml},$argument:opt,
    $persistentStore:{read:k=>store.get(k),write:(v,k)=>{store.set(k,v);return true}},
    $httpClient:{post:handle,get:handle},console:{log:x=>logs.push(x)},setTimeout:later,$done:r=>out.push(r)});
  while(events.length) {events.sort((a,b)=>a[0]-b[0]);const [t,f]=events.shift();clock=t;f()}
  assert.equal(out.length,1);
  for(const o of requests){
    assert.strictEqual(o["auto-redirect"],false);
-   if(o.url.includes("example.org")){
+   if(o.url==="https://logging.example/v1/events"){
+     assert(o.timeout<=160);
+     assert(!o.body.includes(secret) && !/SECRET|Hello world|https:/.test(o.body));
+     assert(JSON.parse(o.body).every(row=>/^[a-f0-9]{32}$/.test(row.trace)));
+   }else if(o.url.includes("example.org")){
      assert.equal(o.url,"https://example.org/v1/chat/completions");
      assert.equal(o.headers.Authorization,"Bearer "+secret);
      assert.equal(JSON.parse(o.body).model,opt.model);
@@ -92,7 +97,7 @@ function check(opt,kind,xml=fixture,keep=false){
  }
  assert(!JSON.stringify([out,logs,[...store]]).includes(secret));
  const result=out[0].body;
- if(result)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
+ if(result && !opt.asrRebuild)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
  return {result,requests,peak};
 }
 const inputs=o=>JSON.parse(JSON.parse(o.body).messages[1].content);
@@ -133,3 +138,20 @@ assert.equal(other.requests.length,1);
 const mixed=check(cfg,"missing",long);
 assert.equal(mixed.result.match(/谷\d+/g).length,501);
 console.log("PASS: context, timeline, cache, style, fallback, concurrency, key isolation");
+
+const auto={mode:"dual",autoTranslate:true,style:false};
+assert(check(auto,"ok",body).result.includes("谷0"));
+assert.equal(check({...auto,mode:"observe"},"ok",body).requests.length,0);
+assert.equal(check(auto,"ok",body,false,clean.replace("lang=en","lang=zh-Hans")).requests.length,0);
+assert.equal(check({...cfg,engine:"ai-strict"},"broken").requests.length,1);
+assert.equal(check({...cfg,engine:"ai-strict"},"broken").result,undefined);
+const rollup='<timedtext><body><p t="0" d="1200" w="1"><s>Making</s></p>'+
+  '<p t="800" d="2400" a="1" w="1"><s>Making things takes time.</s></p></body></timedtext>';
+const rollupResult=check({...auto,asrRebuild:true},"ok",rollup,false,clean+"&kind=asr").result;
+assert(rollupResult.includes('t="0" d="3200"') && !rollupResult.includes('t="800"'));
+assert.equal(rollupResult.match(/谷/g).length,1);
+assert(check({...auto,style:true,styleDiagnostic:true},"ok",fixture).result.includes('fc="#FF0000"'));
+const offline=check({...auto,telemetry:true,telemetryURL:"https://logging.example/v1/events",
+  telemetryToken:"a".repeat(64)},"ok",body);
+assert(offline.result.includes("谷0") && offline.requests.length===2);
+console.log("PASS: original track, Chinese bypass, observe, AI Strict, ASR, style diagnostic, telemetry timeout");

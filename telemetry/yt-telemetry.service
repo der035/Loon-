@@ -1,0 +1,13 @@
+[Unit]
+Description=YouTube subtitle telemetry loopback collector
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 "%h/Documents/Codex/2026-12-15/project-youtube-subtitle-enhancement-v3-0/repo/telemetry/telemetry.py" serve
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

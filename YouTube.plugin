@@ -1,21 +1,31 @@
-#!name = YouTube 字幕诊断与翻译 V2
-#!desc = 默认 observe 仅记录状态。确认自动翻译 429 后选 single 简中或 dual 双语。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
+#!name = YouTube 字幕诊断与翻译 V3 实验版
+#!desc = 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
+#!version = 3.0.0
 #!system = iOS
 
 [Argument]
-mode = select,"observe","single","dual",type=string,tag=字幕模式
-engine = select,"google","deepseek",type=string,tag=翻译引擎
+mode = select,"dual","single","observe",type=string,tag=字幕模式
+engine = select,"google","deepseek","ai-strict",type=string,tag=翻译引擎
 context = switch,true,type=boolean,tag=上下文分段
 base = input,"https://api.deepseek.com",type=string,tag=可信 Base URL
 model = input,"deepseek-v4-flash",type=string,tag=模型
 apiKey = input,"",type=string,tag=本地 API Key
-style = switch,true,type=boolean,tag=实验性双语样式
+style = switch,false,type=boolean,tag=实验性双语样式
 size = select,75,80,85,90,95,100,type=number,tag=中文相对字号百分比
 order = select,"en-zh","zh-en",type=string,tag=双语顺序
 
+autoCC = switch,false,type=boolean,tag=自动 CC 已预留（当前无播放器改写）
+asrRebuild = switch,false,type=boolean,tag=实验性 ASR 累积事件合并
+styleDiagnostic = switch,false,type=boolean,tag=红色大字样式诊断（须开启样式）
+autoTranslate = switch,true,type=boolean,tag=翻译原语言字幕轨
+telemetry = switch,false,type=boolean,tag=发送诊断
+telemetryLevel = select,"detail","summary",type=string,tag=遥测等级
+telemetryURL = input,"",type=string,tag=遥测 HTTPS 地址
+telemetryToken = input,"",type=string,tag=本地遥测写入凭证
+
 [Script]
-http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/yt-timedtext-v2/yt.js,argument={mode},timeout=3,tag=YT字幕请求
-http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/yt-timedtext-v2/yt.js,argument={mode,engine,context,base,model,apiKey,style,size,order},requires-body=true,timeout=12,tag=YT字幕响应
+http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/yt-timedtext-v3/yt.js,argument={mode,autoTranslate,telemetry,telemetryLevel,telemetryURL,telemetryToken},timeout=3,tag=YT字幕请求
+http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/yt-timedtext-v3/yt.js,argument={mode,engine,context,base,model,apiKey,style,size,order,autoTranslate,autoCC,asrRebuild,styleDiagnostic,telemetry,telemetryLevel,telemetryURL,telemetryToken},requires-body=true,timeout=12,tag=YT字幕响应
 
 [Mitm]
 hostname = www.youtube.com

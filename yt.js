@@ -2,14 +2,38 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  let finished = false;
+  const version = "3.0.0", algorithm = "3";
+  const config = typeof $argument === "object" && $argument || {};
+  const diagnostics = [];
+  let trace, finished = false;
+  function record(stage, fields) {
+    if (diagnostics.length >= 11) return;
+    if (!trace) trace = Array.from({length:8}, () =>
+      Math.floor(Math.random()*65536).toString(16).padStart(4,"0")).join("");
+    diagnostics.push(Object.assign({trace, version, algorithm, stage}, fields));
+  }
+  function deliver(result) {
+    const url = String(config.telemetryURL || "");
+    const token = String(config.telemetryToken || "");
+    if (config.telemetry !== true || !diagnostics.length ||
+        !/^https:\/\/[a-z0-9.-]+\/v1\/events$/i.test(url) ||
+        !/^[a-f0-9]{64}$/.test(token)) return $done(result);
+    let sent = false;
+    const finish = () => { if (!sent) { sent = true; $done(result); } };
+    setTimeout(finish, 160);
+    try {
+      $httpClient.post({url, timeout:160, "auto-redirect":false, "auto-cookie":false,
+        headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
+        body:JSON.stringify(diagnostics)}, finish);
+    } catch (_) { finish(); }
+  }
   function end(result) {
     if (finished) return;
     finished = true;
-    $done(result || {});
+    deliver(result || {});
   }
   function fail() {
-    if (!finished) console.log("YT captions: fallback");
+    if (!finished) record("caption",{actual:"original",reason:"internal"});
     end();
   }
   try {
@@ -24,6 +48,18 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     const translated = !!field("tlang");
     const gate = "yt.loon.v1.429";
     const response = typeof $response !== "undefined" && $response;
+    const status = response ? Number(response.status) || 0 : 0;
+    const format = (field("fmt") || field("format")) === "srv3" ? "srv3" : "other";
+    const age = Date.now() - Number($persistentStore.read(gate) || 0);
+    const armed = age >= 0 && age < 86400000;
+    const auto = config.autoTranslate === true;
+    record(response ? "response" : "request", {
+      matched:true, mode:fixing ? mode : "observe", status, format,
+      kind:field("kind")==="asr"?"asr":field("kind")?"unknown":"manual",
+      gate:translated && status===429?"armed":armed?"active":"inactive",
+      auto_translate:auto, auto_cc:false,
+    });
+    if (fixing && translated && status===429) $persistentStore.write(String(Date.now()), gate);
     if (!fixing) {
       if (response) {
         const status = Number(response.status);
@@ -32,8 +68,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       }
       return end();
     }
-    const age = Date.now() - Number($persistentStore.read(gate) || 0);
-    if (!(age >= 0 && age < 86400000)) {
+    if (translated && !armed) {
       if (translated) console.log("YT captions: observe 429 first");
       return end();
     }
@@ -44,19 +79,30 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       if (!translated || !/^(srv3)$/.test(field("fmt") || field("format"))) return end();
       const sourceLang = field("lang") || "auto";
       if (!/^[a-zA-Z-]{2,20}$/.test(sourceLang) || /^zh(-|$)/i.test(sourceLang)) return end();
-      const token = {sourceLang, targetLang:"zh-CN", expiresAt:Date.now()+15000};
+      const token = {sourceLang, targetLang:"zh-CN", expiresAt:Date.now()+15000, trace};
       if (!$persistentStore.write(JSON.stringify(token),key)) return end();
       console.log("YT captions: local 302");
       return end({response:{status:302,headers:{Location:clean,"Cache-Control":"no-store"},body:""}});
     }
     if (translated) return end();
     const raw = $persistentStore.read(key);
-    if (!raw) return end();
-    if (!$persistentStore.write(null,key)) return end();
-    const token = JSON.parse(raw);
+    let token = raw && JSON.parse(raw);
+    if (raw && !$persistentStore.write(null,key)) return end();
+    if (!token || token.expiresAt < Date.now()) {
+      if (!auto || format !== "srv3") return end();
+      const sourceLang = field("lang") || "auto";
+      if (!/^[a-zA-Z0-9-]{2,20}$/.test(sourceLang) ||
+          /^(?:zh|zh-CN|zh-Hans|zh-SG)$/i.test(sourceLang)) return end();
+      token = {sourceLang, targetLang:"zh-CN", expiresAt:Infinity};
+    }
     if (token.expiresAt < Date.now() || response.status !== 200 ||
         typeof response.body !== "string" || !/<timedtext\b/.test(response.body) ||
         response.body.length > 2000000) return end();
+    if (token.trace && /^[a-f0-9]{32}$/.test(token.trace)) {
+      trace = token.trace;
+      diagnostics[0].trace = trace;
+    }
+    token.asr = field("kind") === "asr";
     setTimeout(fail, 9000);
     translate(Object.assign({},arg,{mode}),token);
   } catch (_) { fail(); }
@@ -240,7 +286,7 @@ function google(groups, source, timeout, done) {
       options.headers["Content-Type"]="application/x-www-form-urlencoded; charset=UTF-8";
     }
     send(get?"get":"post",options,(err,res,data)=>{
-      let result = null;
+      let result = null, usage = {};
       if (!err && res && res.status===200) {
         try {
           const output = parseGoogleTranslate(data).trim();
@@ -275,16 +321,48 @@ function deepseek(cfg,groups,rows,timeout,done) {
   send("post",{url:cfg.base+"/chat/completions",timeout,
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
     body:JSON.stringify(payload)},(err,res,data)=>{
-      let result = null;
+      let result = null, usage = {};
       if (!err && res && res.status===200) {
         try {
-          const choice = JSON.parse(data).choices[0];
+          const payload = JSON.parse(data);
+          const choice = payload.choices[0];
+          usage = payload.usage || {};
           if (choice.finish_reason==="stop" || !choice.finish_reason)
             result = validate(items,JSON.parse(choice.message.content).translations,cfg.key);
         } catch (_) {}
       }
-      done(result);
+      const detail = {requested:"deepseek",actual:"deepseek",status:Number(res && res.status)||0,
+        reason:result?"none":err?"transport":res && res.status===200?"parse":"http"};
+      if (["deepseek-v4-flash","deepseek-v4-pro","deepseek-chat","deepseek-reasoner"].includes(cfg.model))
+        detail.model=cfg.model;
+      for (const [field,value] of Object.entries({prompt_tokens:usage.prompt_tokens,
+        completion_tokens:usage.completion_tokens,cached_tokens:usage.prompt_cache_hit_tokens})) {
+        if (Number.isInteger(value) && value>=0 && value<=1e9) detail[field]=value;
+      }
+      if (config.telemetryLevel !== "summary" && diagnostics.length < 10) record("batch", detail);
+      done(result, detail.reason);
     });
+}
+
+// Collapse verified cumulative append updates only; ambiguous windows and offsets keep their original cues.
+function collapseRollup(rows) {
+  const segments = [];
+  for (const row of rows) {
+    const prev = segments[segments.length-1];
+    if (prev && row.append && row.id === prev.lastId+1 && row.window && row.window === prev.window &&
+        Number.isFinite(row.start) && Number.isFinite(row.end) && row.start > prev.start &&
+        row.start < prev.end && row.end >= prev.end && row.end-prev.start <= 6500 &&
+        !/[.!?。！？]$/.test(prev.text) && row.text.startsWith(prev.text+" ") &&
+        row.text.length <= 105) {
+      prev.text = row.text;
+      prev.end = row.end;
+      prev.lastId = row.id;
+      continue;
+    }
+    segments.push({...row, lastId:row.id});
+  }
+  segments.forEach((row,index)=>{row.pos=index;});
+  return segments;
 }
 
 function render(xml, rows, opt) {
@@ -298,13 +376,21 @@ function render(xml, rows, opt) {
       const size = [75,80,85,90,95,100].includes(+opt.size)?+opt.size:75;
       const pen=(i,sz,color)=>'<pen id="'+i+'" sz="'+sz+'" fc="'+color+'" fo="255"/>';
       en=' p="'+(id+1)+'"'; zh=' p="'+(id+2)+'"';
-      xml=xml.replace("</head>",pen(id+1,100,"#FFFFFF")+pen(id+2,4*size-300,"#D3D3D3")+"</head>");
+      xml=xml.replace("</head>",pen(id+1,100,"#FFFFFF")+pen(id+2,opt.styleDiagnostic===true?240:Math.max(0,4*size-300),opt.styleDiagnostic===true?"#FF0000":"#D3D3D3")+"</head>");
     }
   }
   const map=new Map(rows.map(r=>[r.id,r]));
+  const hidden = new Set();
+  for (const row of rows) {
+    if (row.translation && row.lastId > row.id) {
+      for (let i=row.id+1; i<=row.lastId; i++) hidden.add(i);
+    }
+  }
   let id=0;
   return xml.replace(/<p\b(?![^>]*\/>)([^>]*?)>([\s\S]*?)<\/p>/g,(original,attrs)=>{
-    const r=map.get(id++);
+    const cueId=id++;
+    if (hidden.has(cueId)) return "";
+    const r=map.get(cueId);
     if (!r || !r.translation) return original;
     const a=encodeSubtitleText(r.text), b=encodeSubtitleText(r.translation);
     const span=(p,t)=>'<s ac="0"'+p+'>'+t+'</s>';
@@ -314,31 +400,41 @@ function render(xml, rows, opt) {
       const first=reverse?b:a, last=reverse?a:b;
       content=en?span(reverse?zh:en,first+br)+span(reverse?en:zh,last):span("",first+br+last);
     }
+    if (r.lastId > r.id) attrs=attrs.replace(/\sd="\d+"/,' d="'+(r.end-r.start)+'"');
     return "<p"+attrs+">"+content+"</p>";
   });
 }
 function translate(opt, token) {
-  const xml=$response.body, rows=[];
+  const xml=$response.body;
+  let rows=[];
   let id=0;
   xml.replace(/<p\b(?![^>]*\/>)([^>]*?)>([\s\S]*?)<\/p>/g,(original,attrs,inner)=>{
     const a=parseAttrs(attrs), text=extractText(inner).replace(/&#(?:10|x0*a);/gi," ").trim();
-    if (text && !/@@YT/i.test(text)) rows.push({id,pos:rows.length,text,start:+a.t,end:+a.t + +a.d});
+    if (text && !/@@YT/i.test(text)) rows.push({id,pos:rows.length,text,start:+a.t,end:+a.t + +a.d, append:a.a==="1", window:a.w});
     id++;
     return original;
   });
   if (!rows.length) return end();
+  const originalCount=rows.length;
+  const rebuild=token.asr && opt.asrRebuild===true;
+  if (rebuild) rows=collapseRollup(rows);
   const cfg={
     base:String(opt.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
     model:String(opt.model||"deepseek-v4-flash").trim(),
     key:String(opt.apiKey||"").trim()
   };
-  const ai=opt.engine==="deepseek" && /^[\x21-\x7e]+$/.test(cfg.key) &&
+  const strict=opt.engine==="ai-strict";
+  const ai=(strict || opt.engine==="deepseek") && /^[\x21-\x7e]+$/.test(cfg.key) &&
     /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[a-z0-9._~-]+)*$/i.test(cfg.base) &&
     /^[\w./:-]+$/.test(cfg.model);
+  if (strict && !ai) {
+    record("caption",{requested:"deepseek",actual:"original",reason:"config",strict:true});
+    return end();
+  }
   const context=opt.context!==false;
   const groups=groupCues(rows,context);
-  const fingerprint=JSON.stringify([token.sourceLang,context,ai?[cfg.base,cfg.model]:null,xml]);
-  const key="yt.loon.v2.cache."+hashString(fingerprint);
+  const fingerprint=JSON.stringify([algorithm,token.sourceLang,token.targetLang,context,rebuild,ai?[cfg.base,cfg.model]:null,xml]);
+  const key="yt.loon.v3.cache."+hashString(fingerprint);
   let cache={until:Date.now()+604800000,items:{}};
   try {
     const saved=JSON.parse($persistentStore.read(key)||"null");
@@ -348,9 +444,11 @@ function translate(opt, token) {
     const v=cache.items[r.id];
     if (v && v.source===hashString(r.text) && typeof v.text==="string") r.translation=v.text;
   }
+  const cacheHits=rows.filter(r=>r.translation).length;
   const pending=groups.filter(g=>g.some(r=>!r.translation));
   let queue=batches(pending,ai).slice(0,ai?100:24);
   let active=0, useAI=ai, closed=false, dirty=false, calls=0, aiCount=0, googleCount=0;
+  let lastFailure=opt.engine==="deepseek"&&!ai?"config":"none";
   const began=Date.now();
   function flush() {
     if (closed || finished) return;
@@ -360,11 +458,19 @@ function translate(opt, token) {
     }
     const count=rows.filter(r=>r.translation).length;
     console.log("YT captions: translated="+count+"/"+rows.length+" batches="+calls+" ai="+aiCount+" google="+googleCount);
-    if (!count) return end();
+    const output = count ? render(xml,rows,opt) : "";
+    record("caption",{requested:(strict || opt.engine==="deepseek")?"deepseek":"google",
+      actual:aiCount?"deepseek":googleCount?"google":count?"cache":"original",
+      reason:lastFailure!=="none"?lastFailure:count===rows.length?"none":"timeout", elapsed_ms:Date.now()-began,
+      batches:calls,cues:rows.length,translated:count,failed:rows.length-count,cache_hits:cacheHits,
+      style:opt.style!==false, pen_refs:(output.match(/<s ac="0" p="/g)||[]).length,
+      strict, timeline:rebuild && rows.some(r=>r.translation && r.lastId>r.id),
+      asr_events:token.asr?originalCount:0, segments:rows.length, deduplicated:originalCount-rows.length});
+    if (!count || (strict && count!==rows.length)) return end();
     const headers=Object.assign({},$response.headers);
     normalizeHeaders(headers);
     headers["Cache-Control"]="no-store";
-    end({headers,body:render(xml,rows,opt)});
+    end({headers,body:output});
   }
   function fallback(job) {
     useAI=false;
@@ -373,16 +479,17 @@ function translate(opt, token) {
   function pump() {
     if (closed || finished) return;
     if (Date.now()-began>=8100) return flush();
-    if (useAI && Date.now()-began>=4500) fallback([]);
+    if (!strict && useAI && Date.now()-began>=4500) fallback([]);
     while (queue.length && active<(useAI?2:4) && !closed && calls<32) {
       const job=queue.shift(), isAI=useAI;
       active++; calls++;
-      const complete=values=>{
+      const complete=(values,reason)=>{
         if (closed || finished) return;
         active--;
+        if (!values) lastFailure=reason||"transport";
         if (!values && isAI) {
           console.log("YT captions: AI fallback to Google");
-          fallback(job);
+          if (strict) queue=[]; else fallback(job);
         } else if (values) {
           if (isAI) aiCount+=values.length; else googleCount+=values.length;
           [].concat(...job).forEach((r,i)=>{
