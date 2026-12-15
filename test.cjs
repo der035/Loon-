@@ -50,11 +50,13 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  if(!opt.keepBudget)store.delete("yt.loon.v3.budget.cny");
  if (!opt.autoTranslate) assert.equal(run(opt.mode).response.status,302);
  const out=[],requests=[],events=[];
- let clock=0,parallel=0,peak=0;
+ let clock=0,parallel=0,peak=0,completedAt;
+ const epoch=Date.now();
+ class Clock extends Date {static now(){return epoch+clock}}
  const later=(f,t)=>events.push([clock+t,f]);
  function handle(o,cb){
    requests.push(o);parallel++;peak=Math.max(peak,parallel);
-   if (o.url==="https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events") return;
+   assert(!o.url.includes("workers.dev"),"caption runtime attempted telemetry network I/O");
    const ai=o.url.includes("api.deepseek.com");
    let reply,status=200;
    if(ai){
@@ -73,20 +75,17 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
      reply=JSON.stringify([[[kind==="both"?"bad":q.replace(/@@YT(\d+)@@[^@]*/g,"@@YT$1@@ 谷$1")]]]);
    }
-   later(()=>{parallel--;cb(null,{status},reply)},kind==="slow" && ai ? 5100 : 20);
+   later(()=>{parallel--;cb(null,{status},reply)},kind==="slow" && ai ? 4100 : 20);
  }
- js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:200,body:xml},$argument:opt,
-   $persistentStore:{read:k=>store.get(k),write:(v,k)=>{store.set(k,v);return true}},
-   $httpClient:{post:handle,get:handle},console:{log:x=>logs.push(x)},setTimeout:later,$done:r=>out.push(r)});
+ js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:opt.httpStatus||200,body:xml,headers:opt.headers},$argument:opt,Date:Clock,
+   $persistentStore:{read:k=>store.get(k),write:(v,k)=>{if(opt.storageFail && k.includes("outbox")) throw Error("store failed");store.set(k,v);return true}},
+   $httpClient:{post:handle,get:handle},console:{log:x=>logs.push(x)},setTimeout:later,$done:r=>{out.push(r); completedAt=clock}});
  while(events.length) {events.sort((a,b)=>a[0]-b[0]);const [t,f]=events.shift();clock=t;f()}
  assert.equal(out.length,1);
+ assert(completedAt<=5500);
  for(const o of requests){
    assert.strictEqual(o["auto-redirect"],false);
-   if(o.url==="https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events"){
-     assert(o.timeout<=2200);
-     assert(!o.body.includes(secret) && !/SECRET|Hello world|https:/.test(o.body));
-     assert(JSON.parse(o.body).every(row=>/^[a-f0-9]{32}$/.test(row.trace)));
-   }else if(o.url.includes("api.deepseek.com")){
+   if(o.url.includes("api.deepseek.com")){
      assert.equal(o.url,"https://api.deepseek.com/chat/completions");
      assert.equal(o.headers.Authorization,"Bearer "+secret);
      assert.equal(JSON.parse(o.body).model,opt.model);
@@ -99,7 +98,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  assert(!JSON.stringify([out,logs,[...store]]).includes(secret));
  const result=out[0].body;
  if(result && !opt.asrRebuild && !opt.styleDiagnostic)assert.deepEqual(result.match(/<p\b[^>]*>/g),xml.match(/<p\b[^>]*>/g));
- return {result,requests,peak};
+ return {result,requests,peak,completedAt,response:out[0]};
 }
 const inputs=o=>JSON.parse(JSON.parse(o.body).messages[1].content);
 let a=check(cfg);
@@ -158,7 +157,8 @@ assert.equal(rollupResult.match(/谷/g).length,1);
 assert(check({...auto,style:true,styleDiagnostic:true},"ok",fixture).result.includes('fc="#FF0000"'));
 const offline=check({...auto,telemetry:true,
   telemetryToken:"a".repeat(64)},"ok",body);
-assert(offline.result.includes("谷0") && offline.requests.length===2);
+assert(offline.result.includes("谷0") && offline.requests.length===1);
+assert.equal(offline.completedAt,20);
 console.log("PASS: original track, Chinese bypass, observe, AI Strict, ASR, style diagnostic, telemetry timeout");
 
 const capped=check({...cfg,dailyTokens:1},"ok");
@@ -173,15 +173,39 @@ const paragraphProbe=check({...auto, style:true, styleDiagnostic:true},"ok",fixt
 assert.match(paragraphProbe, /<p t="0" d="890" w="1" p="5">/);
 assert.match(paragraphProbe, /<p t="1000" d="890" w="1" p="6">/);
 assert.match(paragraphProbe, /<pen id="6" sz="240" fc="#FF0000"/);
-const paste=check({...auto,telemetry:"true",
-  telemetryToken:" "+ "a".repeat(64)+"\n"},"ok",body);
-assert.equal(paste.requests.filter(o=>o.url.includes("workers.dev")).length,1);
-assert.equal(paste.requests.find(o=>o.url.includes("workers.dev")).headers.Authorization,"Bearer "+"a".repeat(64));
-
+const outboxKey="yt.loon.v3.telemetry.outbox";
+const telemetryConfig={telemetry:"true",telemetryToken:" "+"a".repeat(64)+"\n"};
+function runCron(online){
+  const requests=[],timers=[],results=[];
+  js.runInNewContext({$argument:telemetryConfig,$persistentStore:{read:k=>store.get(k),
+    write:(v,k)=>{store.set(k,v);return true}},$httpClient:{post:(o,cb)=>{
+      requests.push(o);
+      assert.equal(o.headers.Authorization,"Bearer "+"a".repeat(64));
+      assert(!o.body.includes(secret) && !/SECRET|Hello world|https:/.test(o.body));
+      assert(JSON.parse(o.body).every(row=>/^[a-f0-9]{32}$/.test(row.trace)));
+      if(online)cb(null,{status:204});
+    }},setTimeout:(f,t)=>timers.push([t,f]),$done:x=>results.push(x)});
+  timers.forEach(([,f])=>f());
+  assert.equal(results.length,1);
+  return requests;
+}
+store.delete(outboxKey);
+const paste=check({...auto,...telemetryConfig},"ok",body);
+assert.equal(paste.requests.length,1);
+assert.equal(runCron(false).length,1);
+assert.equal(runCron(false).length,1);
+assert.equal(runCron(true).length,0);
+assert(check({...auto,...telemetryConfig,storageFail:true},"ok",body).result.includes("谷0"));
+assert.equal(runCron(true).length,0);
+assert(check({...auto,...telemetryConfig},"ok",body).result.includes("谷0"));
+assert.equal(runCron(true).length,1);
+assert.equal(runCron(true).length,0);
 const budgetStatus=(opts)=> {
-  const r=check({...cfg,engine:"ai-strict", telemetry:true,telemetryToken:"a".repeat(64),...opts},"ok");
-  assert.equal(r.requests.length,1);
-  return JSON.parse(r.requests[0].body).find(e=>e.stage==="caption").reason;
+  store.delete(outboxKey);
+  const r=check({...cfg,engine:"ai-strict",...telemetryConfig,...opts},"ok");
+  assert.equal(r.requests.length,0);
+  const queued=JSON.parse(store.get(outboxKey)).flatMap(item=>item.events);
+  return queued.find(e=>e.stage==="caption").reason;
 };
 assert.equal(budgetStatus({budgetPlan:"off"}),"budget_unconfigured");
 assert.equal(budgetStatus({dailyTokens:1}),"budget_estimate");
@@ -204,3 +228,11 @@ assert(yuan.result.includes("译0"));
 assert.equal(JSON.parse(yuan.requests[0].body).thinking.type,"disabled");
 const standardSlow=check(cfg,"slow");
 assert(standardSlow.result.includes("谷0"));
+
+assert.equal(check({...cfg,engine:"ai-strict"},"timeout").result,undefined);
+assert.equal(check({...cfg,engine:"ai-strict"},"timeout").completedAt,4500);
+assert.equal(check(auto,"ok",body.replace("</timedtext>","")).requests.length,0);
+assert.equal(check({...auto,httpStatus:502},"ok",body).result,undefined);
+const compressed=check({...auto,headers:{"CONTENT-LENGTH":"555","content-Encoding":"gzip","ETag":"old"}},"ok",body);
+assert(!Object.keys(compressed.response.headers).some(k=>/^(content-length|etag)$/i.test(k)));
+assert.equal(compressed.response.headers["Content-Encoding"],"identity");

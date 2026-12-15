@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.4", algorithm = "4";
+  const version = "3.0.5", algorithm = "4";
   const config = typeof $argument === "object" && $argument || {};
   const diagnostics = [];
   let trace, finished = false;
@@ -12,26 +12,68 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       Math.floor(Math.random()*65536).toString(16).padStart(4,"0")).join("");
     diagnostics.push(Object.assign({trace, version, algorithm, stage}, fields));
   }
-  function deliver(result) {
-    const url = "https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events";
-    const token = String(config.telemetryToken || "").trim();
-    if ((config.telemetry !== true && config.telemetry !== "true") || !diagnostics.length ||
-        !/^[a-f0-9]{64}$/.test(token)) return $done(result);
-    let sent = false;
-    const finish = () => { if (!sent) { sent = true; $done(result); } };
-    const timeout = typeof $response === "undefined" ? 1000 : 2200;
-    setTimeout(finish, timeout);
-    try {
-      $httpClient.post({url, timeout, "auto-redirect":false, "auto-cookie":false, insecure:false,
-        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.4", Authorization:"Bearer "+token},
-        body:JSON.stringify(diagnostics)}, finish);
-    } catch (_) { finish(); }
+  const telemetryKey = "yt.loon.v3.telemetry.outbox";
+  const telemetryToken = typeof config.telemetryToken === "string" ? config.telemetryToken.trim() : "";
+  const telemetry = (config.telemetry === true || config.telemetry === "true") &&
+    /^[a-f0-9]{64}$/.test(telemetryToken);
+  function outbox() {
+    const saved = JSON.parse($persistentStore.read(telemetryKey) || "[]");
+    return Array.isArray(saved) ? saved.filter(item => item && item.at > Date.now()-3600000) : [];
   }
+  function flushTelemetry() {
+    if (!telemetry) return $done({});
+    const ids = new Set();
+    let events = [];
+    try {
+      for (const item of outbox()) {
+        const joined = events.concat(item.events);
+        if (joined.length>12 || JSON.stringify(joined).length>4000) break;
+        ids.add(item.id);
+        events = joined;
+      }
+    } catch (_) { return $done({}); }
+    if (!events.length) return $done({});
+    let done = false;
+    function complete(success) {
+      if (done) return;
+      done = true;
+      try {
+        const queue = outbox().filter(item=>{
+          if (!ids.has(item.id)) return true;
+          if (success || item.attempts>=1) return false;
+          item.attempts=1;
+          return true;
+        });
+        $persistentStore.write(JSON.stringify(queue),telemetryKey);
+      } catch (_) {}
+      $done({});
+    }
+    setTimeout(()=>complete(false),4000);
+    try {
+      $httpClient.post({
+        url:"https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events",
+        timeout:3600, "auto-redirect":false, "auto-cookie":false, insecure:false,
+        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.5",
+          Authorization:"Bearer "+telemetryToken},
+        body:JSON.stringify(events)
+      },(err,res)=>complete(!err && res && Number(res.status)===204));
+    } catch (_) { complete(false); }
+  }
+
   function end(result) {
     if (finished) return;
     finished = true;
-    deliver(result || {});
+    try {
+      if (telemetry && diagnostics.length) {
+        const queue = outbox();
+        queue.push({id:trace+":"+Math.random(),at:Date.now(),attempts:0,events:diagnostics});
+        $persistentStore.write(JSON.stringify(queue.slice(-8)),telemetryKey);
+      }
+    } catch (_) {}
+    $done(result || {});
   }
+  if (typeof $request === "undefined" || !$request) return flushTelemetry();
+  const started=Date.now(), deadline=started+5500;
   function fail() {
     if (!finished) record("caption",{actual:"original",reason:"internal"});
     end();
@@ -100,15 +142,20 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
           /^(?:zh|zh-CN|zh-Hans|zh-SG)$/i.test(sourceLang)) return end();
       token = {sourceLang, targetLang:"zh-CN", expiresAt:Infinity};
     }
-    if (token.expiresAt < Date.now() || response.status !== 200 ||
+    if (token.expiresAt < Date.now() || status !== 200 ||
         typeof response.body !== "string" || !/<timedtext\b/.test(response.body) ||
+        !/<\/timedtext>\s*$/.test(response.body) ||
         response.body.length > 2000000) return end();
     if (token.trace && /^[a-f0-9]{32}$/.test(token.trace)) {
       trace = token.trace;
       diagnostics[0].trace = trace;
     }
     token.asr = field("kind") === "asr";
-    setTimeout(fail, 9000);
+    setTimeout(()=>{
+      if (finished) return;
+      record("caption",{actual:"original",reason:"timeout"});
+      end();
+    },Math.max(1,deadline-Date.now()));
     translate(Object.assign({},arg,{mode}),token);
   } catch (_) { fail(); }
 
@@ -200,15 +247,10 @@ function parseAttrs(attrs) {
 }
 
 function normalizeHeaders(headers) {
-  delete headers["Content-Encoding"];
-  delete headers["content-encoding"];
-  delete headers["Content-Type"];
-  delete headers["content-type"];
-  delete headers["Content-Length"];
-  delete headers["content-length"];
-  delete headers["Transfer-Encoding"];
-  delete headers["transfer-encoding"];
-
+  for (const name of Object.keys(headers)) {
+    if (/^(?:content-(?:encoding|type|length|md5|digest)|transfer-encoding|digest|etag|cache-control)$/i.test(name))
+      delete headers[name];
+  }
   headers["Content-Encoding"] = "identity";
   headers["Content-Type"] = "text/xml; charset=UTF-8";
 }
@@ -284,14 +326,15 @@ function google(groups, source, timeout, done) {
   const url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="+
     encodeURIComponent(source)+"&tl=zh-CN&dt=t";
   const body = "q="+encodeURIComponent(q);
+  const until = Date.now()+timeout;
   function request(get) {
-    const options = {url,timeout,headers:{"User-Agent":"Loon timedtext translator"}};
+    const options = {url,timeout:Math.max(1,until-Date.now()),headers:{"User-Agent":"Loon timedtext translator"}};
     if (get) options.url += "&"+body;
     else {
       options.body = body;
       options.headers["Content-Type"]="application/x-www-form-urlencoded; charset=UTF-8";
     }
-    send(get?"get":"post",options,(err,res,data)=>{
+    send(get?"get":"post",options,(err,res,data,expired)=>{
       let result = null;
       if (!err && res && res.status===200) {
         try {
@@ -304,9 +347,9 @@ function google(groups, source, timeout, done) {
           }
         } catch (_) {}
       }
-      if (!result && !get && body.length<=5000 && !(res && res.status>=300 && res.status<500))
+      if (!result && !get && !expired && Date.now()+150<until && body.length<=5000 && !(res && res.status>=300 && res.status<500))
         return request(true);
-      done(result, result?"none":err?"transport":res && res.status===200?"parse":"http");
+      done(result, result?"none":expired?"timeout":err?"transport":res && res.status===200?"parse":"http");
     });
   }
   request(false);
@@ -524,7 +567,8 @@ function translate(opt, token) {
   let queue=batches(pending,ai).slice(0,ai?100:24);
   let active=0, useAI=ai, closed=false, dirty=false, calls=0, aiCount=0, googleCount=0;
   let lastFailure=opt.engine==="deepseek"&&!ai?"config":"none";
-  const began=Date.now();
+  const began=started;
+  const aiDeadline=began+(strict?4500:3100);
   function flush() {
     if (closed || finished) return;
     closed=true;
@@ -533,15 +577,16 @@ function translate(opt, token) {
     }
     const count=rows.filter(r=>r.translation).length;
     console.log("YT captions: translated="+count+"/"+rows.length+" batches="+calls+" ai="+aiCount+" google="+googleCount);
-    const output = count ? render(xml,rows,opt) : "";
+    const useOutput = count>0 && (!strict || count===rows.length) && Date.now()<deadline;
+    const output = useOutput ? render(xml,rows,opt) : "";
     record("caption",{requested:(strict || opt.engine==="deepseek")?"deepseek":"google",
-      actual:strict&&count!==rows.length?"original":aiCount?"deepseek":googleCount?"google":count?"cache":"original",
+      actual:!output?"original":aiCount?"deepseek":googleCount?"google":count?"cache":"original",
       reason:lastFailure!=="none"?lastFailure:count===rows.length?"none":"timeout", elapsed_ms:Date.now()-began,
       batches:calls,cues:rows.length,translated:count,failed:rows.length-count,cache_hits:cacheHits,
       style:opt.style!==false, pen_refs:(output.match(/<s ac="0" p="/g)||[]).length,
-      strict, style_probe:opt.style!==false && opt.styleDiagnostic===true, asr_rebuild:!!rebuild, timeline:rebuild && rows.some(r=>r.translation && r.lastId>r.id),
+      strict, style_probe:opt.style!==false && opt.styleDiagnostic===true, asr_rebuild:!!rebuild, timeline:!!output && rebuild && rows.some(r=>r.translation && r.lastId>r.id),
       asr_events:token.asr?originalCount:0, segments:rows.length, deduplicated:originalCount-rows.length});
-    if (!count || (strict && count!==rows.length)) return end();
+    if (!output || Date.now()>=deadline) return end();
     const headers=Object.assign({},$response.headers);
     normalizeHeaders(headers);
     headers["Cache-Control"]="no-store";
@@ -553,8 +598,8 @@ function translate(opt, token) {
   }
   function pump() {
     if (closed || finished) return;
-    if (Date.now()-began>=7750) return flush();
-    if (!strict && useAI && Date.now()-began>=4500) fallback([]);
+    if (Date.now()>=deadline-100) return flush();
+    if (!strict && useAI && Date.now()>=aiDeadline) fallback([]);
     while (queue.length && active<(useAI?2:4) && !closed && calls<32) {
       const job=queue.shift(), isAI=useAI;
       active++; calls++;
@@ -577,12 +622,12 @@ function translate(opt, token) {
         }
         pump();
       };
-      if (isAI) deepseek(cfg,job,rows,Math.max(1,(strict?7500:4500)-(Date.now()-began)),complete);
-      else google(job,token.sourceLang,Math.min(4000,Math.max(1,7700-(Date.now()-began))),complete);
+      if (isAI) deepseek(cfg,job,rows,Math.max(1,aiDeadline-Date.now()),complete);
+      else google(job,token.sourceLang,Math.min(3200,Math.max(1,deadline-150-Date.now())),complete);
     }
     if (!active) flush();
   }
-  setTimeout(()=>{try {flush();} catch (_) {fail();}},7950);
+  setTimeout(()=>{try {flush();} catch (_) {fail();}},Math.max(1,deadline-100-Date.now()));
   pump();
 }
 })();
