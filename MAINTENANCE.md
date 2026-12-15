@@ -80,3 +80,5 @@ iPhone 联调操作、原生 CC 验收判据及待批次的 ¥0.50 DeepSeek 独�
 字号诊断保留 span 颜色和字号，同时交替指定不同的段落 pen。开启 style 及 styleDiagnostic 后观察相邻两段整体字号是否变化。若两段整体变化而段内中英仍同字号，支持此客户端取段落级字号的解释。若连整体字号也不变，再核对系统字幕样式；此版本不会切换字幕窗口或修改播放器。关闭诊断恢复原有单段双语。
 
 `python3 telemetry/telemetry.py session --version 3.0.2 --since UNIX_SECONDS` 可查本实验版。3.0.1 会话可显式传 `--version 3.0.1`。
+
+11:51 收到 3.0.1 实机译轨，HTTP 200、人工 srv3、双语、autoTranslate 开，321/321、0 缓存、2.321 秒、642 个 pen 引用。实际 Google，DeepSeek 因预算拒绝。尚无 ASR 或跨视频自动开启证据。分支 raw 返回过旧缓存，3.0.2 实验订阅固定引用已核验的脚本提交。
