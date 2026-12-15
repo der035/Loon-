@@ -92,6 +92,9 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
        usage:kind==="usage" ? {prompt_tokens:100,prompt_cache_hit_tokens:25,completion_tokens:50}:undefined});
      if(kind==="broken"||kind==="both")reply='bad';
    }else{
+     if (kind==="post-denied" && o.body) status=403;
+     if (kind==="rate-limit") status=429;
+     if (kind==="status-string") status="200";
      const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
      reply=JSON.stringify([[[kind==="both"?"bad":q.replace(/@@YT(\d+)@@[^@]*/g,"@@YT$1@@ 谷$1")]]]);
    }
@@ -185,7 +188,7 @@ const capped=check(cfg,"budget-full");
 assert.equal(capped.requests.length,1);
 assert(capped.requests[0].url.includes("translate.googleapis.com"));
 assert.equal(check({...cfg,engine:"ai-strict"},"budget-full").requests.length,0);
-assert.equal(check({...cfg,engine:"ai-strict"},"budget-offline").completedAt,1000);
+assert.equal(check({...cfg,engine:"ai-strict"},"budget-offline").completedAt,2100);
 assert(!check({...cfg,engine:"ai-strict"},"budget-full").result);
 assert(a.requests.every(o=>o.insecure===false));
 
@@ -273,10 +276,13 @@ const invalidInput=check({...auto,...telemetryConfig},"ok","<html>failed</html>"
 assert.equal(invalidInput.result,undefined);
 assert.equal(invalidInput.cloud.length,0);
 
-function runSelfTest(grant, apiStatus, collector){
+const manualJs=new vm.Script(fs.readFileSync("yt-selftest.js","utf8"));
+const releaseVersion=fs.readFileSync("VERSION","utf8").trim();
+function runSelfTest(grant, apiStatus, collector, bound=true){
   const requests=[],timers=[],done=[];
   store.delete(outboxKey);
-  js.runInNewContext({$argument:{...cfg,...telemetryConfig},$persistentStore:{read:k=>store.get(k),
+  const output=[];
+  manualJs.runInNewContext({console:{log:x=>output.push(JSON.parse(x))},$argument:bound?{...cfg,...telemetryConfig}:undefined,$persistentStore:{read:k=>store.get(k),
     write:(v,k)=>{store.set(k,v);return true}},$httpClient:{post:(o,cb)=>{
       requests.push(o);
       if(o.url.endsWith("/reserve"))cb(null,{status:grant},JSON.stringify({remaining_microcny:990000,reserved_microcny:10000}));
@@ -289,10 +295,10 @@ function runSelfTest(grant, apiStatus, collector){
     }},setTimeout:(f,t)=>timers.push([t,f]),$done:r=>done.push(r)});
   for(const [,f] of timers)f();
   assert.equal(done.length,1);
-  return {requests,result:done[0],queue:JSON.parse(store.get(outboxKey)||"[]").flatMap(x=>x.events)};
+  return {requests,result:done[0],output,queue:JSON.parse(store.get(outboxKey)||"[]").flatMap(x=>x.events)};
 }
 const self=runSelfTest(200,200,204);
-assert(self.result.title.includes("3.0.9") && self.result.content.includes("中文成功"));
+assert(self.result.title.includes(releaseVersion) && self.result.content.includes("中文成功"));
 const submitted=self.requests.find(x=>x.url.endsWith("/events"));
 const observed=JSON.parse(submitted.body);
 assert(observed.every(x=>x.selftest) && !submitted.body.includes("早班列车") && !submitted.body.includes(secret));
@@ -309,3 +315,17 @@ assert(badKey.result.content.includes("DeepSeek 401") && !badKey.result.content.
 const noCollector=runSelfTest(200,200,0);
 assert(noCollector.result.content.includes("中文成功") && noCollector.result.content.includes("未确认"));
 assert(noCollector.queue.some(x=>x.stage==="selftest"));
+
+assert.equal(self.output[0].phase,"start");
+assert.equal(self.output[1].api_status,200);
+assert.equal(self.output[1].budget_status,200);
+assert.equal(self.output[1].chinese,true);
+assert.equal(runSelfTest(200,200,204,false).output[1].reason,"config");
+const recovered=check({...auto,...telemetryConfig},"post-denied",body);
+assert(recovered.result.includes("谷0"));
+assert.equal(recovered.requests.length,2);
+assert.equal(recovered.cloud.length,0);
+const limited=check(auto,"rate-limit",body);
+assert.equal(limited.requests.length,1);
+assert.equal(limited.result,undefined);
+assert(check(auto,"status-string",body).result.includes("谷0"));

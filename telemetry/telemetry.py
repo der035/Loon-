@@ -21,7 +21,8 @@ CHOICES = {
     "kind": "asr manual unknown",
     "requested": "google deepseek",
     "actual": "google deepseek cache original",
-    "reason": "none timeout transport http auth rate_limit parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store budget_hour budget_unavailable unsupported internal",
+    "reason": "none timeout transport dns tls proxy http auth rate_limit parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store budget_hour budget_unavailable unsupported internal",
+    "method": "get post",
     "gate": "active inactive armed",
 }
 NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events "

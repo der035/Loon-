@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.9", algorithm = "4";
+  const version = "3.0.10", algorithm = "4";
   let config = {};
   const diagnostics = [];
   let trace, finished = false;
@@ -10,6 +10,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
   const telemetryKey = "yt.loon.v3.telemetry.outbox";
   const settlementKey = "yt.loon.v3.budget.hourly.settlements";
   let telemetryToken = "", cloudEnabled = false, telemetry = false;
+  const manualEntry = false;
   let remaining, manual=false;
   function randomID() {
     return Array.from({length:8}, ()=>
@@ -25,7 +26,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     try {
       setTimeout(()=>finish("deadline"),timeout);
       $httpClient.post({url:cloudURL+path,timeout,"auto-redirect":false,"auto-cookie":false,insecure:false,
-        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/3.0.9",
+        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/"+version,
           Authorization:"Bearer "+telemetryToken},body:JSON.stringify(value)},finish);
     } catch (_) { finish(true); }
   }
@@ -123,9 +124,28 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     $done(result || {});
   }
 
+  function networkReason(err) {
+    const message = typeof err === "string" ? err : "";
+    if (/dns|resolve|host not found/i.test(message)) return "dns";
+    if (/tls|ssl|certificate/i.test(message)) return "tls";
+    if (/proxy|tunnel/i.test(message)) return "proxy";
+    if (/deadline|timed.?out|timeout/i.test(message)) return "timeout";
+    return "transport";
+  }
+
   function selfTest() {
     manual=true;
-    const began=Date.now();
+    const began=Date.now(), dns={};
+    trace=randomID();
+    console.log(JSON.stringify({test:"deepseek",phase:"start",version,trace}));
+    if (typeof $dns !== "undefined" && $dns && typeof $dns.query==="function") {
+      for (const [name,domain] of [["budget",cloudURL.split("/")[2]],["deepseek","api.deepseek.com"]]) {
+        const asked=Date.now();
+        try { $dns.query({domain,protocol:"auto",timeout:1000},(err)=>{
+          dns[name]={result:err?"error":"ok",elapsed_ms:Date.now()-asked};
+        }); } catch (_) { dns[name]={result:"unavailable"}; }
+      }
+    }
     const cfg={
       base:String(config.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
       model:String(config.model||"deepseek-flash").trim(),
@@ -154,6 +174,11 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
           "；API "+(api?api.elapsed_ms:"–")+" ms；"+(chinese?"中文成功":result)+
           "；收件 "+(posted||"未确认")+"；队列 "+(queued?"已写入":"未写入")+
           "；trace "+trace;
+        console.log(JSON.stringify({test:"deepseek",version,trace,reason:result,chinese,
+          budget_status:budget?.status??null,budget_reason:budget?.reason??null,budget_ms:budget?.elapsed_ms??null,
+          api_status:api?.status??null,api_reason:api?.reason??null,api_ms:api?.elapsed_ms??null,model,
+          prompt_tokens:api?.prompt_tokens??null,cached_tokens:api?.cached_tokens??null,
+          completion_tokens:api?.completion_tokens??null,collector_status:posted,queued,dns}));
         $done({title:"YT DeepSeek 自检 "+version,content});
       };
       if (!telemetry) return show(0);
@@ -167,7 +192,10 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
   function fail() {
     try {
       if (!finished) record(manual?"selftest":"caption",{actual:"original",reason:"internal"});
-    } finally { end(manual?{title:"YT DeepSeek 自检 "+version,content:"脚本异常；trace "+(trace||"–")}:undefined); }
+    } finally {
+      if (manual) console.log(JSON.stringify({test:"deepseek",version,trace,reason:"internal"}));
+      end(manual?{title:"YT DeepSeek 自检 "+version,content:"脚本异常；trace "+(trace||"–")}:undefined);
+    }
   }
   try {
     const arg = typeof $argument === "undefined" ? null : $argument;
@@ -175,8 +203,8 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     telemetryToken=typeof config.telemetryToken==="string"?config.telemetryToken.trim():"";
     cloudEnabled=/^[a-f0-9]{64}$/.test(telemetryToken);
     telemetry=cloudEnabled && (config.telemetry===true || config.telemetry==="true");
-    if (typeof $request === "undefined" || !$request)
-      return Object.prototype.hasOwnProperty.call(config,"apiKey") ? selfTest() : tick();
+    if (manualEntry) return selfTest();
+    if (typeof $request === "undefined" || !$request) return tick();
     started=Date.now();
     deadline=started+5500;
     const url = $request.url;
@@ -400,7 +428,7 @@ function batches(groups, ai) {
   let job = [], count = 0, bytes = 0;
   for (const group of groups) {
     const cost = group.reduce((n,r)=>n+encodeURIComponent(r.text).length+32,0);
-    if (job.length && (bytes+cost > (ai?3200:11000) || count+group.length > (ai?24:100))) {
+    if (job.length && (bytes+cost > (ai?3200:4200) || count+group.length > (ai?24:100))) {
       jobs.push(job); job=[]; count=bytes=0;
     }
     if (cost > 12000) continue;
@@ -436,9 +464,11 @@ function google(groups, source, timeout, done) {
       options.body = body;
       options.headers["Content-Type"]="application/x-www-form-urlencoded; charset=UTF-8";
     }
+    const sentAt=Date.now();
     send(get?"get":"post",options,(err,res,data,expired)=>{
+      const status=Number(res && res.status)||0;
       let result = null;
-      if (!err && res && res.status===200) {
+      if (!err && status===200) {
         try {
           const output = parseGoogleTranslate(data).trim();
           const fields = output.split(/@@YT(\d+)@@/);
@@ -449,28 +479,34 @@ function google(groups, source, timeout, done) {
           }
         } catch (_) {}
       }
-      if (!result && !get && !expired && Date.now()+150<until && body.length<=5000 && !(res && res.status>=300 && res.status<500))
+      const reason=result?"none":expired?"timeout":err?networkReason(err):status===200?"parse":
+        status===429?"rate_limit":"http";
+      record("batch",{requested:"google",actual:"google",status,reason,method:get?"get":"post",
+        elapsed_ms:Date.now()-sentAt});
+      // One small GET can recover if a relay rejects POST. Respect rate limits.
+      if (!result && !get && !expired && Date.now()+150<until && body.length<=5000 &&
+          (status===0 || status===200 || status>=500 || [400,403,405,413,415].includes(status)))
         return request(true);
-      done(result, result?"none":expired?"timeout":err?"transport":res && res.status===200?"parse":"http");
+      done(result,reason);
     });
   }
   request(false);
 }
 
-function reserveDeepSeek(model, input, output, done) {
+function reserveDeepSeek(model, input, output, timeout, done) {
   if (!cloudEnabled) {
     if (manual) record("budget",{status:0,reason:"config"});
     return done(null,"budget_unavailable");
   }
   const id=randomID(), began=Date.now();
-  cloudPost("/v1/budget/reserve",{id,model,input,output},1000,(err,res,data)=>{
+  cloudPost("/v1/budget/reserve",{id,model,input,output},timeout,(err,res,data)=>{
     if (finished) return;
     let reply;
     try { reply=JSON.parse(data || "{}"); } catch (_) { reply={}; }
     if (Number.isInteger(reply.remaining_microcny)) remaining=reply.remaining_microcny;
     const status=Number(res && res.status)||0;
-    if (manual) record("budget",{status,elapsed_ms:Date.now()-began,reason:status===200 && Number.isInteger(reply.reserved_microcny)?"none":
-      status===429?"budget_hour":status===401||status===403?"auth":status?"http":err==="deadline"?"timeout":"transport"});
+    record("budget",{status,elapsed_ms:Date.now()-began,reason:status===200 && Number.isInteger(reply.reserved_microcny)?"none":
+      status===429?"budget_hour":status===401||status===403?"auth":status?"http":networkReason(err)});
     if (status===429) return done(null,"budget_hour");
     if (err || Number(res && res.status)!==200 || !Number.isInteger(reply.reserved_microcny))
       return done(null,"budget_unavailable");
@@ -495,7 +531,8 @@ function deepseek(cfg,groups,rows,timeout,done) {
   if (cfg.base!=="https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model))
     return done(null,"budget_unsupported_model");
   const until=Date.now()+timeout;
-  reserveDeepSeek(cfg.model,body.length*3+256,payload.max_tokens,(id,reason)=>{
+  const budgetTimeout=Math.min(manual?3000:2100,Math.max(1,timeout-500));
+  reserveDeepSeek(cfg.model,body.length*3+256,payload.max_tokens,budgetTimeout,(id,reason)=>{
     if (!id) {
       record("api",{requested:"deepseek",actual:"original",reason,model:cfg.model});
       return done(null,reason);
