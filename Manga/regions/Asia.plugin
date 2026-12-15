@@ -1,0 +1,33 @@
+#!name = AA Manga Routing · Asia
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN,api.rehanman.com,PROXY
+DOMAIN,cf.hamreus.com,PROXY
+DOMAIN,colamanga.com,PROXY
+DOMAIN,cover.s3imgs.top,PROXY
+DOMAIN,hipapi1.s3file.top,PROXY
+DOMAIN,i.hamreus.com,PROXY
+DOMAIN,img.rehanman.com,PROXY
+DOMAIN,m.hipmh.com,PROXY
+DOMAIN,mhfm5.tel.cdndm5.com,PROXY
+DOMAIN,reader.hipmh.top,PROXY
+DOMAIN,rehanman.com,PROXY
+DOMAIN,www.colamanhua.com,PROXY
+DOMAIN,www.mhgui.com,PROXY
+DOMAIN-SUFFIX,2026copy.com,PROXY
+DOMAIN-SUFFIX,baozicdn.com,PROXY
+DOMAIN-SUFFIX,baozimh.com,PROXY
+DOMAIN-SUFFIX,copy20.com,PROXY
+DOMAIN-SUFFIX,copy3000.com,PROXY
+DOMAIN-SUFFIX,copy4000.com,PROXY
+DOMAIN-SUFFIX,copy5000.com,PROXY
+DOMAIN-SUFFIX,copymanga.fun,PROXY
+DOMAIN-SUFFIX,dm5.com,PROXY
+DOMAIN-SUFFIX,mangabz.com,PROXY
+DOMAIN-SUFFIX,mangacopy.com,PROXY
+DOMAIN-SUFFIX,manhuagui.com,PROXY
+DOMAIN-SUFFIX,manhuaren.com,PROXY
+DOMAIN-SUFFIX,twmanga.com,PROXY
+DOMAIN-SUFFIX,webmota.com,PROXY

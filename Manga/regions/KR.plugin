@@ -1,0 +1,10 @@
+#!name = AA Manga Routing · KR
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN,ccdn.lezhin.com,PROXY
+DOMAIN,page.kakao.com,PROXY
+DOMAIN,rcdn.lezhin.com,PROXY
+DOMAIN,www.lezhin.com,PROXY
+DOMAIN-SUFFIX,comic.naver.com,PROXY

@@ -1,0 +1,9 @@
+#!name = AA Manga Routing · JP
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN-SUFFIX,comic-days.com,PROXY
+DOMAIN-SUFFIX,comic-fuz.com,PROXY
+DOMAIN-SUFFIX,comic-gardo.com,PROXY
+DOMAIN-SUFFIX,shonenjumpplus.com,PROXY

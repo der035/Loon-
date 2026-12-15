@@ -1,0 +1,13 @@
+#!name = AA Manga Routing · Global
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN,jumpg-api.tokyo-cdn.com,PROXY
+DOMAIN,jumpg-webapi.tokyo-cdn.com,PROXY
+DOMAIN,mangaplus.shueisha.co.jp,PROXY
+DOMAIN,webtoon-phinf.pstatic.net,PROXY
+DOMAIN-SUFFIX,asurascans.com,PROXY
+DOMAIN-SUFFIX,mangadex.org,PROXY
+DOMAIN-SUFFIX,tapas.io,PROXY
+DOMAIN-SUFFIX,webtoons.com,PROXY

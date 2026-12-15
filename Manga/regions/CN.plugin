@@ -1,0 +1,15 @@
+#!name = AA Manga Routing · CN
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN,ac.qq.com,DIRECT
+DOMAIN,api.kkmh.com,DIRECT
+DOMAIN,m.ac.qq.com,DIRECT
+DOMAIN,m.idmzj.com,DIRECT
+DOMAIN,manga.bilibili.com,DIRECT
+DOMAIN,v3api.idmzj.com,DIRECT
+DOMAIN,v4api.idmzj.com,DIRECT
+DOMAIN,www.dongmanmanhua.cn,DIRECT
+DOMAIN-SUFFIX,kuaikanmanhua.com,DIRECT
+DOMAIN-SUFFIX,zaimanhua.com,DIRECT

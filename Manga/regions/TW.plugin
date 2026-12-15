@@ -1,0 +1,11 @@
+#!name = AA Manga Routing · TW
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN,api.tongli.tw,PROXY
+DOMAIN,ebook.tongli.com.tw,PROXY
+DOMAIN,komiic.com,PROXY
+DOMAIN,tw-contents-image.toptoon.net,PROXY
+DOMAIN,www.toptoon.net,PROXY
+DOMAIN-SUFFIX,creative-comic.tw,PROXY

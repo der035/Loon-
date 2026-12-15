@@ -1,0 +1,30 @@
+name: AA Manga Routing
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: manga-weekly
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Inspect sources and build
+        working-directory: Manga
+        run: |
+          python3 -B scripts/update.py
+          python3 -B scripts/build.py
+          python3 -B scripts/validate.py
+      - name: Publish validated changes
+        run: |
+          git add Manga/observations.json Manga/CHANGELOG.md Manga/Manga.plugin Manga/regions Manga/rules
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh reviewed manga routes and upstream observations'
+          git push origin HEAD:main

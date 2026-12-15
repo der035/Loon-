@@ -1,0 +1,323 @@
+{
+  "哔哩哔哩漫画": {
+    "hosts": [
+      "api.bilibili.com",
+      "manga.bilibili.com"
+    ],
+    "sha256": "5bfd1ea3b9bae0e1eb5d790bfae5ff65b1e95044f5688f8d8965968ee024cc50"
+  },
+  "快看": {
+    "hosts": [
+      "api.kkmh.com",
+      "kuaikanmanhua.com",
+      "m.kuaikanmanhua.com",
+      "www.kuaikanmanhua.com"
+    ],
+    "sha256": "08a107612aa2dd9d3278b336298a16767dcee1e16bc59ac888368a893dbac790"
+  },
+  "腾讯动漫": {
+    "hosts": [
+      "ac.qq.com",
+      "m.ac.qq.com"
+    ],
+    "sha256": "12b43c429748bc40d08741cc59f0c559993e4ce937583a9083d569d3d8b43950"
+  },
+  "咚漫": {
+    "hosts": [
+      "www.dongmanmanhua.cn"
+    ],
+    "sha256": "94aab0fca48cef9efffb9c4f7a6b3a7170ef5e9611a484c58772c2c94404d6db"
+  },
+  "再漫画": {
+    "hosts": [
+      "account-api.zaimanhua.com",
+      "m.zaimanhua.com",
+      "manhua.zaimanhua.com",
+      "v4api.zaimanhua.com"
+    ],
+    "sha256": "82411104f1f8206f6d7a413ce53553736269ee9c0d3a7e35b015f2f2099e3900"
+  },
+  "动漫之家": {
+    "hosts": [
+      "jurisdiction.idmzj.com",
+      "m.idmzj.com",
+      "nnv4api.idmzj.com",
+      "v3api.idmzj.com",
+      "v4api.idmzj.com"
+    ],
+    "sha256": "7243b609b908405783a41d170d1341d416b7288535b1955b194e93da523cbfa1"
+  },
+  "COLA": {
+    "hosts": [
+      "colamanga.com",
+      "www.cocomanga.com",
+      "www.colamanhua.com"
+    ],
+    "sha256": "3373931555bb724cd68c3ae91270e18c144c294a31e39bdb4439128f14eebf7b"
+  },
+  "拷贝漫画": {
+    "hosts": [
+      "2025copy.com",
+      "2026copy.com",
+      "api.copy4000.com",
+      "copy20.com",
+      "copy3000.com",
+      "copy4000.com",
+      "copy5000.com",
+      "copymanga.fun",
+      "example.com",
+      "mangacopy.com",
+      "www.2025copy.com",
+      "www.2026copy.com",
+      "www.copy20.com",
+      "www.copy3000.com",
+      "www.copy4000.com",
+      "www.copy5000.com",
+      "www.copymanga.fun",
+      "www.mangacopy.com"
+    ],
+    "sha256": "6dbe5882259168abee488dd9ebd234d2b2807ef402cb6ad0dc771159adea0375"
+  },
+  "包子漫画": {
+    "hosts": [
+      "appcn.baozimh.com",
+      "appgb.baozimh.com",
+      "baozicdn.com",
+      "baozimh.com",
+      "bzcdn.net",
+      "cn.baozimh.com",
+      "cn.dinnerku.com",
+      "cn.kukuc.co",
+      "cn.twmanga.com",
+      "cn.webmota.com",
+      "dinnerku.com",
+      "github.com",
+      "kukuc.co",
+      "static-tw.baozimh.com",
+      "tw.baozimh.com",
+      "tw.dinnerku.com",
+      "tw.kukuc.co",
+      "tw.twmanga.com",
+      "tw.webmota.com",
+      "twmanga.com",
+      "webmota.com",
+      "www.baozimh.com",
+      "www.dinnerku.com",
+      "www.kukuc.co",
+      "www.twmanga.com",
+      "www.webmota.com"
+    ],
+    "sha256": "6b28c1718346dcf10c9d742e375d2c3e05d5d076935d758bbd8fb2bf86b5fe8d"
+  },
+  "漫画柜": {
+    "hosts": [
+      "cf.hamreus.com",
+      "i.hamreus.com",
+      "m.manhuagui.com",
+      "m.mhgui.com",
+      "manhuagui.com",
+      "mhgui.com",
+      "tw.manhuagui.com",
+      "tw.mhgui.com",
+      "www.manhuagui.com",
+      "www.mhgui.com"
+    ],
+    "sha256": "7f0b7164a2d36055d8412cee8cab276943b391747fbb1fbbccaa20a94ec63883"
+  },
+  "漫画人": {
+    "hosts": [
+      "developer.android.com",
+      "m.dm5.com",
+      "mangaapi.manhuaren.com",
+      "mhfm5.tel.cdndm5.com",
+      "www.dm5.com",
+      "www.manhuaren.com"
+    ],
+    "sha256": "a31804ed74a206c78c46ee2efc14905632f3f6a64b534bed2abc1a911db5902f"
+  },
+  "动漫屋": {
+    "hosts": [
+      "m.dm5.com",
+      "www.dm5.cn",
+      "www.dm5.com"
+    ],
+    "sha256": "60b80ebecc9706054346bc18245c5a2b6757b3b8597a14c256d3e535607e6c6a"
+  },
+  "MangaBZ": {
+    "hosts": [
+      "mangabz.com",
+      "xmanhua.com",
+      "yymanhua.com"
+    ],
+    "sha256": "2b7869bfa6122651e71a50a0736bebe75a47e83036d7089e73729cf41a65ff1b"
+  },
+  "热韩漫": {
+    "hosts": [
+      "api.rehanman.com",
+      "img.rehanman.com",
+      "rehanman.com"
+    ],
+    "sha256": "259c98172f184ef63153fe599f0a9ac750cd2084c28e944a8b2d9235a1d765f8"
+  },
+  "HipMH": {
+    "hosts": [
+      "cover.s3imgs.top",
+      "hipapi1.s3file.top",
+      "hipmh.com",
+      "m.hipmh.com",
+      "reader.hipmh.top"
+    ],
+    "sha256": "16cb2da926e947b8db8d1241ba76f6b598c77b1023ba533bbadbe43bdd44cda7"
+  },
+  "Komiic": {
+    "hosts": [
+      "komiic.cc",
+      "komiic.com"
+    ],
+    "sha256": "b71842ea9db770746fc33549810dbbd3d2d252df000417c78f3988c2da1eb725"
+  },
+  "CCC追漫台": {
+    "hosts": [
+      "api.creative-comic.tw",
+      "storage.googleapis.com",
+      "www.creative-comic.tw"
+    ],
+    "sha256": "825c49ed69b8181872d52afb9934d9b8fba2f5ad79e62f58b36e75581e3ead8b"
+  },
+  "东立": {
+    "hosts": [
+      "api.tongli.tw",
+      "ebook.tongli.com.tw",
+      "securetoken.googleapis.com",
+      "www.googleapis.com"
+    ],
+    "sha256": "b9c54224c3ff01c6573b6d26e2167600ccb1af45c175d0617efbe44a22ad312a"
+  },
+  "Toptoon": {
+    "hosts": [
+      "toptoon.net",
+      "tw-contents-image.toptoon.net",
+      "www.toptoon.net"
+    ],
+    "sha256": "42ef0401a03c42a0d0559d028efedd247ba30fae5f2a4ca75547a6dfd4bafe4e"
+  },
+  "少年Jump+": {
+    "hosts": [
+      "shonenjumpplus.com"
+    ],
+    "sha256": "c8cd6361ddd90bcc2fa0a6aae90c8997aad32e9dd4c95138c076f87708c5c541"
+  },
+  "ComicDays": {
+    "hosts": [
+      "comic-days.com"
+    ],
+    "sha256": "b308da2657f223cd30fc70be70d491ce66dcca99389afe32cfaf03abf77f759c"
+  },
+  "ComicGardo": {
+    "hosts": [
+      "comic-gardo.com"
+    ],
+    "sha256": "6bf008bf056a5504b7793019351be2a4995b34912feeea5555cd8283b7d44d81"
+  },
+  "ComicFuz": {
+    "hosts": [
+      "comic-fuz.com"
+    ],
+    "sha256": "c7940fbbf969e75bcad9a9a56fd3da57f36f46a3bfbe04142f3c68a58857e2da"
+  },
+  "NaverWebtoon": {
+    "hosts": [
+      "comic.naver.com",
+      "m.comic.naver.com",
+      "nid.naver.com"
+    ],
+    "sha256": "e110f91474222a7d1dce735f99d944e9544664112764b8413895d44712a0aa44"
+  },
+  "KakaoPage": {
+    "hosts": [
+      "page.kakao.com"
+    ],
+    "sha256": "915b7f1113d504f1bb87bab0f75117b60a24141fa045824844f6ee10e2a172f6"
+  },
+  "Lezhin": {
+    "hosts": [
+      "ccdn.lezhin.com",
+      "rcdn.lezhin.com",
+      "www.lezhin.com"
+    ],
+    "sha256": "9d01ff912b71641b55efe17f284779ff2bef061551616116b2864555657eaa80"
+  },
+  "MangaDex": {
+    "hosts": [
+      "api.mangadex.org",
+      "auth.mangadex.org",
+      "canary.mangadex.dev",
+      "github.com",
+      "locale.us",
+      "mangadex.org",
+      "uploads.mangadex.org",
+      "www.mangadex.org"
+    ],
+    "sha256": "121a83a743917580f2460ea4fd177dbedb2a1cb08e73f233ab6c494cbe7dad65"
+  },
+  "WEBTOON": {
+    "hosts": [
+      "m.webtoons.com",
+      "webtoon-phinf.pstatic.net",
+      "webtoons.com",
+      "www.webtoons.com"
+    ],
+    "sha256": "902f2e74772a9b4faeb5805ced10006f3c5deb9aa70cd817597ff0659dedba0e"
+  },
+  "MangaPlus": {
+    "hosts": [
+      "en.wikipedia.org",
+      "jumpg-api.tokyo-cdn.com",
+      "jumpg-webapi.tokyo-cdn.com",
+      "mangaplus.shueisha.co.jp",
+      "www.jumpg-webapi.tokyo-cdn.com",
+      "www.mangaplus.shueisha.co.jp"
+    ],
+    "sha256": "5e2cbd5b20c16cdba4dfc50bcf2ac5632bd1fafa770ea008f199b4706d4f89da"
+  },
+  "Tapas": {
+    "hosts": [
+      "m.tapas.io",
+      "tapas.io"
+    ],
+    "sha256": "3d5d95696e4d20410e6ce72b42d7faac67209fd0ead191376fcc3099b89f8097"
+  },
+  "AsuraScans": {
+    "hosts": [
+      "api.asurascans.com",
+      "asurascans.com"
+    ],
+    "sha256": "be929543bb766d125a95fa653acf2875c5bdbc9551732f1443c14bdac7a0cf63"
+  },
+  "Aidoku": {
+    "hosts": [
+      "aidoku-community.github.io",
+      "aidoku.github.io",
+      "github.com"
+    ],
+    "sha256": "9d29ee3d06762c68a57ad35d9c4062d451bc8c511e517aeeab955f082e5c5d29"
+  },
+  "Tamdok": {
+    "hosts": [
+      "github.com",
+      "img.shields.io",
+      "tamdok-mangareader.github.io"
+    ],
+    "sha256": "233985b7344fec9cd6237e184764b75c051cf4987906809190993648ca43bbe9"
+  },
+  "Keiyoushi": {
+    "hosts": [
+      "discord.gg",
+      "github.com",
+      "img.shields.io",
+      "keiyoushi.github.io",
+      "www.apache.org"
+    ],
+    "sha256": "aeec92a7590979164539ad5dec8d85d9df8dbd0f4656c773d05b29001d2e6ad2"
+  }
+}

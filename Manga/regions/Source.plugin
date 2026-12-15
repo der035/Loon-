@@ -1,0 +1,8 @@
+#!name = AA Manga Routing · Source
+#!desc = 漫画智能区域分流
+#!author = AA
+
+[Rule]
+DOMAIN,aidoku-community.github.io,PROXY
+DOMAIN,keiyoushi.github.io,PROXY
+DOMAIN,tamdok-mangareader.github.io,PROXY

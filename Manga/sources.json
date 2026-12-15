@@ -1,0 +1,485 @@
+{
+  "repos": {
+    "K": {
+      "repo": "keiyoushi/extensions-source",
+      "branch": "main",
+      "revision": "7bb965251fc13f10b1ce362619d6edd1db4da5ef"
+    },
+    "A": {
+      "repo": "Aidoku-Community/sources",
+      "branch": "main",
+      "revision": "b46552e37b0bac0520233daffbca1ce94afd3723"
+    },
+    "T": {
+      "repo": "Tamdok-MangaReader/sources-community",
+      "branch": "main",
+      "revision": "0fb8b99950526da834fb69dc036e20fc6ba4e3e0"
+    },
+    "P": {
+      "repo": "TheNetsky/community-extensions",
+      "branch": "0.8",
+      "revision": "2c5c4790e9e1fc40d83061cf1d0084d7e8dba7f6"
+    },
+    "H": {
+      "repo": "Onedaytalk/tachimanga-hipmh-extension",
+      "branch": "main",
+      "revision": "931ba08bd3645d2c25c155ad179162a05be2a5ae"
+    },
+    "D": {
+      "repo": "suppiac/dmzj_api",
+      "branch": "main",
+      "revision": "a3c6641befa809fef2ebe74796db123d607c416f"
+    },
+    "C": {
+      "repo": "LackFos/colamanga-scrapper",
+      "branch": "master",
+      "revision": "6abf8eecff0eba6e6f2286adef7eb510b050b05d"
+    },
+    "B": {
+      "repo": "hostkimjang/KakaoPage_Webtoon_Info_Crawling",
+      "branch": "main",
+      "revision": "e135436244268c284526f5fb4d4f9af40745cdf9"
+    },
+    "X": {
+      "repo": "Toru229/WorkerColamanga",
+      "branch": "main",
+      "revision": "ea42c1a692bb679b0c885cef8286f0d7670af056"
+    }
+  },
+  "sites": [
+    {
+      "region": "CN",
+      "name": "哔哩哔哩漫画",
+      "rules": [
+        "manga.bilibili.com"
+      ],
+      "files": [
+        "K:src/zh/bilibilimanga/build.gradle.kts",
+        "K:src/zh/bilibilimanga/src/eu/kanade/tachiyomi/extension/zh/bilibilimanga/BilibiliManga.kt",
+        "K:src/zh/bilibilimanga/src/eu/kanade/tachiyomi/extension/zh/bilibilimanga/ImageCipher.kt",
+        "K:src/zh/bilibilimanga/src/eu/kanade/tachiyomi/extension/zh/bilibilimanga/ImageInterceptor.kt"
+      ]
+    },
+    {
+      "region": "CN",
+      "name": "快看",
+      "rules": [
+        "+kuaikanmanhua.com",
+        "api.kkmh.com"
+      ],
+      "files": [
+        "K:src/zh/kuaikanmanhua/build.gradle.kts",
+        "K:src/zh/kuaikanmanhua/src/eu/kanade/tachiyomi/extension/zh/kuaikanmanhua/Kuaikanmanhua.kt"
+      ]
+    },
+    {
+      "region": "CN",
+      "name": "腾讯动漫",
+      "rules": [
+        "ac.qq.com",
+        "m.ac.qq.com"
+      ],
+      "files": [
+        "K:src/zh/tencentcomics/build.gradle.kts",
+        "K:src/zh/tencentcomics/src/eu/kanade/tachiyomi/extension/zh/tencentcomics/TencentComics.kt"
+      ]
+    },
+    {
+      "region": "CN",
+      "name": "咚漫",
+      "rules": [
+        "www.dongmanmanhua.cn"
+      ],
+      "files": [
+        "K:src/zh/dongmanmanhua/build.gradle.kts"
+      ]
+    },
+    {
+      "region": "CN",
+      "name": "再漫画",
+      "rules": [
+        "+zaimanhua.com"
+      ],
+      "files": [
+        "K:src/zh/zaimanhua/build.gradle.kts",
+        "K:src/zh/zaimanhua/src/eu/kanade/tachiyomi/extension/zh/zaimanhua/Zaimanhua.kt",
+        "K:src/zh/zaimanhua/src/eu/kanade/tachiyomi/extension/zh/zaimanhua/ZaimanhuaDto.kt"
+      ]
+    },
+    {
+      "region": "CN",
+      "name": "动漫之家",
+      "rules": [
+        "m.idmzj.com",
+        "v3api.idmzj.com",
+        "v4api.idmzj.com"
+      ],
+      "files": [
+        "D:src/main/kotlin/com/example/dmzj_api/domain/Urls.kt",
+        "D:src/main/kotlin/com/example/dmzj_api/utils/RSAUtil.kt"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "COLA",
+      "rules": [
+        "www.colamanhua.com",
+        "colamanga.com"
+      ],
+      "files": [
+        "C:modules/searchManga.js",
+        "X:src/index.js"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "拷贝漫画",
+      "rules": [
+        "+mangacopy.com",
+        "+copy4000.com",
+        "+copy5000.com",
+        "+copy20.com",
+        "+copymanga.fun",
+        "+2026copy.com",
+        "+copy3000.com"
+      ],
+      "files": [
+        "K:src/zh/kaobeimanhua/build.gradle.kts",
+        "K:src/zh/kaobeimanhua/src/eu/kanade/tachiyomi/extension/zh/kaobeimanhua/Kaobeimanhua.kt",
+        "A:sources/zh.copymanga/res/source.json",
+        "A:sources/zh.copymanga/src/favorites.rs",
+        "A:sources/zh.copymanga/src/tests.rs"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "包子漫画",
+      "rules": [
+        "+baozimh.com",
+        "+webmota.com",
+        "+twmanga.com",
+        "+baozicdn.com"
+      ],
+      "files": [
+        "K:src/zh/baozimanhua/build.gradle.kts",
+        "K:src/zh/baozimanhua/src/eu/kanade/tachiyomi/extension/zh/baozimanhua/BannerConstants.kt",
+        "K:src/zh/baozimanhua/src/eu/kanade/tachiyomi/extension/zh/baozimanhua/Baozi.kt",
+        "K:src/zh/baozimanhua/src/eu/kanade/tachiyomi/extension/zh/baozimanhua/BaoziBannerInterceptor.kt",
+        "K:src/zh/baozimanhua/src/eu/kanade/tachiyomi/extension/zh/baozimanhua/GatekeeperInterceptor.kt",
+        "K:src/zh/baozimanhua/src/eu/kanade/tachiyomi/extension/zh/baozimanhua/ImageFallbackInterceptor.kt",
+        "K:src/zh/baozimanhua/src/eu/kanade/tachiyomi/extension/zh/baozimanhua/MissingImageInterceptor.kt",
+        "A:sources/zh.baozimanhua/res/source.json",
+        "A:sources/zh.baozimanhua/src/json/mod.rs",
+        "A:sources/zh.baozimanhua/src/lib.rs"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "漫画柜",
+      "rules": [
+        "+manhuagui.com",
+        "www.mhgui.com",
+        "i.hamreus.com",
+        "cf.hamreus.com"
+      ],
+      "files": [
+        "K:src/zh/manhuagui/build.gradle.kts",
+        "K:src/zh/manhuagui/src/eu/kanade/tachiyomi/extension/zh/manhuagui/Manhuagui.kt",
+        "A:sources/zh.manhuagui/res/source.json",
+        "A:sources/zh.manhuagui/src/html/mod.rs",
+        "A:sources/zh.manhuagui/src/settings.rs"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "漫画人",
+      "rules": [
+        "+manhuaren.com",
+        "mhfm5.tel.cdndm5.com"
+      ],
+      "files": [
+        "K:src/zh/manhuaren/build.gradle.kts",
+        "K:src/zh/manhuaren/src/eu/kanade/tachiyomi/extension/zh/manhuaren/Dto.kt",
+        "K:src/zh/manhuaren/src/eu/kanade/tachiyomi/extension/zh/manhuaren/ErrorResponseInterceptor.kt",
+        "K:src/zh/manhuaren/src/eu/kanade/tachiyomi/extension/zh/manhuaren/Manhuaren.kt"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "动漫屋",
+      "rules": [
+        "+dm5.com"
+      ],
+      "files": [
+        "K:src/zh/dm5/build.gradle.kts"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "MangaBZ",
+      "rules": [
+        "+mangabz.com"
+      ],
+      "files": [
+        "K:src/zh/mangabz/build.gradle.kts",
+        "K:src/zh/mangabz/src/eu/kanade/tachiyomi/extension/zh/mangabz/Mangabz.kt",
+        "K:src/zh/mangabz/src/eu/kanade/tachiyomi/extension/zh/mangabz/Preferences.kt"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "热韩漫",
+      "rules": [
+        "rehanman.com",
+        "api.rehanman.com",
+        "img.rehanman.com"
+      ],
+      "files": [
+        "K:src/zh/rehanman/build.gradle.kts",
+        "K:src/zh/rehanman/src/eu/kanade/tachiyomi/extension/zh/rehanman/Rehanman.kt"
+      ]
+    },
+    {
+      "region": "Asia",
+      "name": "HipMH",
+      "rules": [
+        "m.hipmh.com",
+        "reader.hipmh.top",
+        "hipapi1.s3file.top",
+        "cover.s3imgs.top"
+      ],
+      "files": [
+        "H:src/zh/hipmhfast/build.gradle.kts",
+        "H:src/zh/hipmhfast/src/eu/kanade/tachiyomi/extension/zh/hipmhfast/HipmhFast.kt"
+      ]
+    },
+    {
+      "region": "TW",
+      "name": "Komiic",
+      "rules": [
+        "komiic.com"
+      ],
+      "files": [
+        "K:src/zh/komiic/build.gradle.kts",
+        "K:src/zh/komiic/src/eu/kanade/tachiyomi/extension/zh/komiic/Komiic.kt"
+      ]
+    },
+    {
+      "region": "TW",
+      "name": "CCC追漫台",
+      "rules": [
+        "+creative-comic.tw"
+      ],
+      "files": [
+        "K:src/zh/creativecomic/build.gradle.kts",
+        "K:src/zh/creativecomic/src/eu/kanade/tachiyomi/extension/zh/creativecomic/Creativecomic.kt"
+      ]
+    },
+    {
+      "region": "TW",
+      "name": "东立",
+      "rules": [
+        "api.tongli.tw",
+        "ebook.tongli.com.tw"
+      ],
+      "files": [
+        "K:src/zh/tongli/build.gradle.kts",
+        "K:src/zh/tongli/src/eu/kanade/tachiyomi/extension/zh/tongli/Tongli.kt"
+      ]
+    },
+    {
+      "region": "TW",
+      "name": "Toptoon",
+      "rules": [
+        "www.toptoon.net",
+        "tw-contents-image.toptoon.net"
+      ],
+      "files": [
+        "K:src/zh/toptoon/build.gradle.kts",
+        "K:src/zh/toptoon/src/eu/kanade/tachiyomi/extension/zh/toptoon/Dto.kt"
+      ]
+    },
+    {
+      "region": "JP",
+      "name": "少年Jump+",
+      "rules": [
+        "+shonenjumpplus.com"
+      ],
+      "files": [
+        "K:src/ja/shonenjumpplus/build.gradle.kts"
+      ]
+    },
+    {
+      "region": "JP",
+      "name": "ComicDays",
+      "rules": [
+        "+comic-days.com"
+      ],
+      "files": [
+        "K:src/ja/comicdays/build.gradle.kts"
+      ]
+    },
+    {
+      "region": "JP",
+      "name": "ComicGardo",
+      "rules": [
+        "+comic-gardo.com"
+      ],
+      "files": [
+        "K:src/ja/comicgardo/build.gradle.kts"
+      ]
+    },
+    {
+      "region": "JP",
+      "name": "ComicFuz",
+      "rules": [
+        "+comic-fuz.com"
+      ],
+      "files": [
+        "K:src/ja/comicfuz/build.gradle.kts"
+      ]
+    },
+    {
+      "region": "KR",
+      "name": "NaverWebtoon",
+      "rules": [
+        "+comic.naver.com"
+      ],
+      "files": [
+        "K:src/ko/navercomic/build.gradle.kts",
+        "K:src/ko/navercomic/src/eu/kanade/tachiyomi/extension/ko/navercomic/NaverComic.kt",
+        "T:sources/ko.naverwebtoon/index.js",
+        "T:sources/ko.naverwebtoon/source.json"
+      ]
+    },
+    {
+      "region": "KR",
+      "name": "KakaoPage",
+      "rules": [
+        "page.kakao.com"
+      ],
+      "files": [
+        "B:main.py"
+      ]
+    },
+    {
+      "region": "KR",
+      "name": "Lezhin",
+      "rules": [
+        "www.lezhin.com",
+        "ccdn.lezhin.com",
+        "rcdn.lezhin.com"
+      ],
+      "files": [
+        "K:src/ko/lezhincomics/build.gradle.kts",
+        "K:src/ko/lezhincomics/src/eu/kanade/tachiyomi/extension/ko/lezhincomics/Dto.kt",
+        "K:src/ko/lezhincomics/src/eu/kanade/tachiyomi/extension/ko/lezhincomics/LezhinComics.kt"
+      ]
+    },
+    {
+      "region": "Global",
+      "name": "MangaDex",
+      "rules": [
+        "+mangadex.org"
+      ],
+      "files": [
+        "K:src/all/mangadex/build.gradle.kts",
+        "K:src/all/mangadex/src/eu/kanade/tachiyomi/extension/all/mangadex/Filters.kt",
+        "K:src/all/mangadex/src/eu/kanade/tachiyomi/extension/all/mangadex/MangaDex.kt",
+        "A:sources/multi.mangadex/res/settings.json",
+        "A:sources/multi.mangadex/res/source.json",
+        "A:sources/multi.mangadex/scripts/update_tags.py",
+        "A:sources/multi.mangadex/src/auth.rs",
+        "A:sources/multi.mangadex/src/lib.rs",
+        "A:sources/multi.mangadex/src/models.rs",
+        "P:src/MangaDex/MangaDex.ts",
+        "P:src/MangaDex/MangaDexParser.ts",
+        "P:src/MangaDex/MangaDexSettings.ts",
+        "T:sources/en.mangadex/index.js",
+        "T:sources/en.mangadex/source.json"
+      ]
+    },
+    {
+      "region": "Global",
+      "name": "WEBTOON",
+      "rules": [
+        "+webtoons.com",
+        "webtoon-phinf.pstatic.net"
+      ],
+      "files": [
+        "K:src/all/webtoons/build.gradle.kts",
+        "K:src/all/webtoons/src/eu/kanade/tachiyomi/extension/all/webtoons/Webtoons.kt",
+        "T:sources/multi.webtoon/index.js",
+        "T:sources/multi.webtoon/source.json"
+      ]
+    },
+    {
+      "region": "Global",
+      "name": "MangaPlus",
+      "rules": [
+        "mangaplus.shueisha.co.jp",
+        "jumpg-webapi.tokyo-cdn.com",
+        "jumpg-api.tokyo-cdn.com"
+      ],
+      "files": [
+        "K:src/all/mangaplus/build.gradle.kts",
+        "K:src/all/mangaplus/src/eu/kanade/tachiyomi/extension/all/mangaplus/MangaPlus.kt",
+        "A:sources/multi.mangaplus/res/source.json",
+        "A:sources/multi.mangaplus/src/helpers.rs",
+        "A:sources/multi.mangaplus/src/lib.rs"
+      ]
+    },
+    {
+      "region": "Global",
+      "name": "Tapas",
+      "rules": [
+        "+tapas.io"
+      ],
+      "files": [
+        "K:src/en/tapastic/build.gradle.kts",
+        "K:src/en/tapastic/src/eu/kanade/tachiyomi/extension/en/tapastic/Tapastic.kt"
+      ]
+    },
+    {
+      "region": "Global",
+      "name": "AsuraScans",
+      "rules": [
+        "+asurascans.com"
+      ],
+      "files": [
+        "K:src/en/asurascans/build.gradle.kts",
+        "K:src/en/asurascans/src/eu/kanade/tachiyomi/extension/en/asurascans/AsuraScans.kt"
+      ]
+    },
+    {
+      "region": "Source",
+      "name": "Aidoku",
+      "rules": [
+        "aidoku-community.github.io"
+      ],
+      "files": [
+        "A:README.md"
+      ]
+    },
+    {
+      "region": "Source",
+      "name": "Tamdok",
+      "rules": [
+        "tamdok-mangareader.github.io"
+      ],
+      "files": [
+        "T:README.md"
+      ]
+    },
+    {
+      "region": "Source",
+      "name": "Keiyoushi",
+      "rules": [
+        "keiyoushi.github.io"
+      ],
+      "files": [
+        "K:README.md"
+      ]
+    }
+  ]
+}
