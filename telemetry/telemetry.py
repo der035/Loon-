@@ -21,21 +21,21 @@ CHOICES = {
     "kind": "asr manual unknown",
     "requested": "google deepseek",
     "actual": "google deepseek cache original",
-    "reason": "none timeout transport http parse config budget unsupported internal",
+    "reason": "none timeout transport http parse config budget budget_unconfigured budget_invalid budget_unsupported_model budget_estimate budget_pilot budget_day budget_month budget_store unsupported internal",
     "gate": "active inactive armed",
 }
 NUMBERS = set(("status elapsed_ms batches cues translated failed cache_hits asr_events "
                "deduplicated segments pen_refs prompt_tokens completion_tokens "
-               "cached_tokens cost_microusd").split())
-FLAGS = {"matched", "auto_translate", "auto_cc", "style", "timeline", "strict"}
+               "cached_tokens cost_microusd cost_microcny").split())
+FLAGS = {"matched", "auto_translate", "auto_cc", "style", "timeline", "strict", "style_probe", "asr_rebuild", "native_track"}
 VERSION = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,2}")
-MODELS = {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
+MODELS = {"deepseek-v4.1-flash-1214", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"}
 REPORTS = {
     "errors": ("reason", "reason IS NOT NULL AND reason != 'none'"),
     "engines": ("actual, count(*) AS events", "actual IS NOT NULL", "actual"),
     "performance": ("avg(elapsed_ms) AS avg_ms, sum(translated) AS translated, sum(cues) AS cues", "stage='caption'"),
     "usage": ("model, sum(prompt_tokens) AS input, sum(cached_tokens) AS cached, "
-              "sum(completion_tokens) AS output, sum(cost_microusd) AS estimated_peak_microusd",
+              "sum(completion_tokens) AS output, sum(cost_microusd) AS estimated_peak_microusd, sum(cost_microcny) AS estimated_peak_microcny",
               "stage='batch' AND actual='deepseek'", "model"),
     "captions": ("sum(asr_events) AS asr, sum(deduplicated) AS deduplicated, sum(segments) AS segments",
                  "stage='caption'"),
@@ -62,7 +62,7 @@ def valid(event):
             continue
         if key in {"version", "algorithm"} and isinstance(value, str) and VERSION.fullmatch(value):
             continue
-        if key == "model" and isinstance(value, str) and value in MODELS:
+        if key in {"model", "provider_model"} and isinstance(value, str) and value in MODELS:
             continue
         return False
     return True
@@ -138,7 +138,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit, since=None, version="3.0.2"):
+def report(command, trace, limit, since=None, version="3.0.3"):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -197,7 +197,7 @@ def main():
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
     parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
-    parser.add_argument("--version", default="3.0.2")
+    parser.add_argument("--version", default="3.0.3")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":

@@ -82,3 +82,15 @@ iPhone 联调操作、原生 CC 验收判据及待批次的 ¥0.50 DeepSeek 独�
 `python3 telemetry/telemetry.py session --version 3.0.2 --since UNIX_SECONDS` 可查本实验版。3.0.1 会话可显式传 `--version 3.0.1`。
 
 11:51 收到 3.0.1 实机译轨，HTTP 200、人工 srv3、双语、autoTranslate 开，321/321、0 缓存、2.321 秒、642 个 pen 引用。实际 Google，DeepSeek 因预算拒绝。尚无 ASR 或跨视频自动开启证据。分支 raw 返回过旧缓存，3.0.2 实验订阅固定引用已核验的脚本提交。
+
+## 3.0.3 · 独立预算及联调证据
+
+3.0.2 实机 trace `8ba39df2e518b5c87b81f7cd86456a60` 为人工 srv3，HTTP 200，Google 289/289，无缓存，1.143 秒，578 个 span pen 引用。没有 ASR 合并、字号实际渲染或跨视频自动 CC 证据。3.0.1 的 `budget` 同时覆盖未配置、存储和预估超限，旧事件无法区分。
+
+3.0.3 区分 `budget_unconfigured`、`budget_estimate`、`budget_day`、`budget_month`、`budget_pilot`、`budget_store` 等原因。新增字段标记原轨、ASR 开关和字号探针，仅供与画面观察对照。没有扩大 MITM 范围或改写播放器；原生 CC 偏好仍是优先验证路径。
+
+人民币预算方案保持 off。获批且项目专用 Key 可用后，使用官方 `deepseek-flash`、`ai-strict`、`budgetPlan=pilot`、`dailyTokens=62500`。pilot 生命周期累计 ¥0.50、自然日 ¥0.50、自然月 ¥10，均按北京时间和峰时保守预留。通过首次验收并取得日常授权后可切换 daily-monthly。预留按估算输入和受 max_tokens 约束的输出计价，包含超时请求且不退回。设备本地 ledger 为单运行时预留，清除 Loon 数据、并发运行时或多设备可能破坏预算保证；硬上限需要原子中心账本或独立供应商配额。未获授权，本轮无实际调用。
+
+同一新英文轨先 Google 后 AI Strict，保持 ASR 和样式设置一致。有缓存的结果单列。记录完整与否、口语自然度、术语、对齐、实际引擎、服务返回的可识别模型 ID、批耗时、输入/缓存/输出 Token 和峰时人民币估算。只有实际 usage 才计入费用估算。3.0.3 的详细遥测仍有限，核对单批缺失和实际账单。AI Strict 轨道没有完整译文时回原字幕，即使部分批次成功也保留批次证据。
+
+更新优先刷新原订阅，保留原插件名称、URL 和所有既有参数名。Loon 是否保留参数以设备为准。固定版本 URL 仅作缓存故障时的备选，切换订阅身份时可能需要重新填凭证。

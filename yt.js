@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.2", algorithm = "4";
+  const version = "3.0.3", algorithm = "4";
   const config = typeof $argument === "object" && $argument || {};
   const diagnostics = [];
   let trace, finished = false;
@@ -59,7 +59,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       matched:true, mode:fixing ? mode : "observe", status, format,
       kind:field("kind")==="asr"?"asr":field("kind")?"unknown":"manual",
       gate:translated && status===429?"armed":armed?"active":"inactive",
-      auto_translate:auto, auto_cc:false,
+      auto_translate:auto, auto_cc:false, native_track:!translated,
     });
     if (fixing && translated && status===429) $persistentStore.write(String(Date.now()), gate);
     if (!fixing) {
@@ -312,6 +312,36 @@ function google(groups, source, timeout, done) {
   request(false);
 }
 
+function reserveDeepSeek(cfg, input, output) {
+  if (!["pilot","daily-monthly"].includes(cfg.budgetPlan) || cfg.dailyTokens===0)
+    return "budget_unconfigured";
+  if (!Number.isSafeInteger(cfg.dailyTokens) || cfg.dailyTokens<0)
+    return "budget_invalid";
+  if (cfg.base!=="https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model))
+    return "budget_unsupported_model";
+  const tokens = input+output, cost = input*2+output*8;
+  if (tokens>cfg.dailyTokens || cost>500000) return "budget_estimate";
+  const date = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const month = date.slice(0,7);
+  const key = "yt.loon.v3.budget.cny";
+  // shortcut: local reservations, use a transactional ledger for a hard cross-runtime or multi-device cap.
+  try {
+    const old = JSON.parse($persistentStore.read(key)||"{}");
+    const spentToday = old.date===date ? old.today : 0;
+    const tokensToday = old.date===date ? old.tokens : 0;
+    const spentMonth = old.month===month ? old.monthly : 0;
+    const priorPilot = old.pilot ?? 0;
+    if (![spentToday,tokensToday,spentMonth,priorPilot].every(n=>Number.isSafeInteger(n)&&n>=0))
+      return "budget_store";
+    if (cfg.budgetPlan==="pilot" && priorPilot+cost>500000) return "budget_pilot";
+    if (spentMonth+cost>10000000) return "budget_month";
+    if (spentToday+cost>500000 || tokensToday+tokens>cfg.dailyTokens) return "budget_day";
+    const entry = {date,month,today:spentToday+cost,tokens:tokensToday+tokens,
+      monthly:spentMonth+cost,pilot:priorPilot+(cfg.budgetPlan==="pilot"?cost:0)};
+    return $persistentStore.write(JSON.stringify(entry),key) ? null : "budget_store";
+  } catch (_) { return "budget_store"; }
+}
+
 function deepseek(cfg,groups,rows,timeout,done) {
   const items = [].concat(...groups);
   const start = items[0].pos, stop = items[items.length-1].pos+1;
@@ -326,31 +356,28 @@ function deepseek(cfg,groups,rows,timeout,done) {
   if (/^deepseek-(flash$|v4-)/.test(cfg.model)) payload.thinking={type:"disabled"};
   payload.max_tokens=Math.min(4096, Math.max(128, items.length*65));
   const body=JSON.stringify(payload);
-  // shortcut: synchronous store reservations protect one Loon runtime; use a transactional broker for a shared hard cap.
-  const day=new Date().toISOString().slice(0,10);
-  const budgetKey="yt.loon.v3.budget."+day;
-  try {
-    const spent=Number($persistentStore.read(budgetKey)||0);
-    const reserve=body.length*3+payload.max_tokens+128;
-    if (!Number.isSafeInteger(cfg.dailyTokens) || !Number.isSafeInteger(spent) || spent<0 ||
-        spent+reserve>cfg.dailyTokens || !$persistentStore.write(String(spent+reserve),budgetKey))
-      return done(null,"budget");
-  } catch (_) { return done(null,"budget"); }
+  const budget = reserveDeepSeek(cfg, body.length*3+128, payload.max_tokens);
+  if (budget) return done(null,budget);
+  const sentAt=Date.now();
   send("post",{url:cfg.base+"/chat/completions",timeout,
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
     body},(err,res,data)=>{
-      let result = null, usage = {};
+      let result = null, usage = {}, providerModel;
       if (!err && res && res.status===200) {
         try {
           const payload = JSON.parse(data);
           const choice = payload.choices[0];
           usage = payload.usage || {};
+          if (["deepseek-flash","deepseek-v4-flash","deepseek-v4.1-flash-1214"].includes(payload.model))
+            providerModel=payload.model;
           if (choice.finish_reason==="stop" || !choice.finish_reason)
             result = validate(items,JSON.parse(choice.message.content).translations,cfg.key);
         } catch (_) {}
       }
       const detail = {requested:"deepseek",actual:"deepseek",status:Number(res && res.status)||0,
         reason:result?"none":err?"transport":res && res.status===200?"parse":"http"};
+      detail.elapsed_ms=Date.now()-sentAt;
+      if (providerModel) detail.provider_model=providerModel;
       if (["deepseek-flash","deepseek-v4-flash","deepseek-v4-pro","deepseek-chat","deepseek-reasoner"].includes(cfg.model))
         detail.model=cfg.model;
       for (const [field,value] of Object.entries({prompt_tokens:usage.prompt_tokens,
@@ -361,6 +388,8 @@ function deepseek(cfg,groups,rows,timeout,done) {
           ["deepseek-flash","deepseek-v4-flash"].includes(cfg.model) &&
           Number.isInteger(detail.prompt_tokens) && Number.isInteger(detail.completion_tokens) &&
           Number.isInteger(detail.cached_tokens) && detail.cached_tokens<=detail.prompt_tokens) {
+        detail.cost_microcny=Math.ceil((detail.prompt_tokens-detail.cached_tokens)*2 +
+          detail.cached_tokens*0.04 + detail.completion_tokens*8);
         detail.cost_microusd=Math.ceil((detail.prompt_tokens-detail.cached_tokens)*0.3 +
           detail.cached_tokens*0.006 + detail.completion_tokens*1.2);
       }
@@ -464,7 +493,7 @@ function translate(opt, token) {
     base:String(opt.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
     model:String(opt.model||"deepseek-flash").trim(),
     key:String(opt.apiKey||"").trim(),
-    dailyTokens:Number(opt.dailyTokens || 0)
+    dailyTokens:Number(opt.dailyTokens || 0), budgetPlan:opt.budgetPlan
   };
   const strict=opt.engine==="ai-strict";
   const ai=(strict || opt.engine==="deepseek") && /^[\x21-\x7e]+$/.test(cfg.key) &&
@@ -503,11 +532,11 @@ function translate(opt, token) {
     console.log("YT captions: translated="+count+"/"+rows.length+" batches="+calls+" ai="+aiCount+" google="+googleCount);
     const output = count ? render(xml,rows,opt) : "";
     record("caption",{requested:(strict || opt.engine==="deepseek")?"deepseek":"google",
-      actual:aiCount?"deepseek":googleCount?"google":count?"cache":"original",
+      actual:strict&&count!==rows.length?"original":aiCount?"deepseek":googleCount?"google":count?"cache":"original",
       reason:lastFailure!=="none"?lastFailure:count===rows.length?"none":"timeout", elapsed_ms:Date.now()-began,
       batches:calls,cues:rows.length,translated:count,failed:rows.length-count,cache_hits:cacheHits,
       style:opt.style!==false, pen_refs:(output.match(/<s ac="0" p="/g)||[]).length,
-      strict, timeline:rebuild && rows.some(r=>r.translation && r.lastId>r.id),
+      strict, style_probe:opt.style!==false && opt.styleDiagnostic===true, asr_rebuild:!!rebuild, timeline:rebuild && rows.some(r=>r.translation && r.lastId>r.id),
       asr_events:token.asr?originalCount:0, segments:rows.length, deduplicated:originalCount-rows.length});
     if (!count || (strict && count!==rows.length)) return end();
     const headers=Object.assign({},$response.headers);

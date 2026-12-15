@@ -40,13 +40,14 @@ for(const l of fs.readFileSync("YouTube.plugin","utf8").split("\n").filter(l=>l.
 }
 
 const secret=require("crypto").randomBytes(18).toString("hex");
-const cfg={mode:"dual",engine:"deepseek",dailyTokens:1000000,apiKey:secret,base:"https://example.org/v1/",model:"test-model"};
+const cfg={mode:"dual",engine:"deepseek",dailyTokens:1000000,apiKey:secret,base:"https://api.deepseek.com",model:"deepseek-flash",budgetPlan:"daily-monthly"};
 const fixture='<timedtext format="3"><head><pen id="4" sz="100"/></head><body>'+
  ['I was','going home.','She left','and came back','later.'].map((t,i)=>
  '<p t="'+(i*1000+(i===4?2000:0))+'" d="890" w="1"><s t="0">'+t+'</s></p>').join("")+
  '<p t="9000" d="12"><s> </s></p></body></timedtext>';
 function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  if(!keep)for(const k of store.keys())if(k.includes("cache"))store.delete(k);
+ if(!opt.keepBudget)store.delete("yt.loon.v3.budget.cny");
  if (!opt.autoTranslate) assert.equal(run(opt.mode).response.status,302);
  const out=[],requests=[],events=[];
  let clock=0,parallel=0,peak=0;
@@ -54,7 +55,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  function handle(o,cb){
    requests.push(o);parallel++;peak=Math.max(peak,parallel);
    if (o.url==="https://aa-youtube-telemetry.aa-tools.workers.dev/v1/events") return;
-   const ai=o.url.includes("example.org");
+   const ai=o.url.includes("api.deepseek.com");
    let reply,status=200;
    if(ai){
      const p=JSON.parse(o.body);
@@ -85,8 +86,8 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      assert(o.timeout<=2200);
      assert(!o.body.includes(secret) && !/SECRET|Hello world|https:/.test(o.body));
      assert(JSON.parse(o.body).every(row=>/^[a-f0-9]{32}$/.test(row.trace)));
-   }else if(o.url.includes("example.org")){
-     assert.equal(o.url,"https://example.org/v1/chat/completions");
+   }else if(o.url.includes("api.deepseek.com")){
+     assert.equal(o.url,"https://api.deepseek.com/chat/completions");
      assert.equal(o.headers.Authorization,"Bearer "+secret);
      assert.equal(JSON.parse(o.body).model,opt.model);
      assert(!o.body.includes(secret));
@@ -133,7 +134,7 @@ assert.equal(plugin.match(/^hostname = .*$/gm).join(""),"hostname = www.youtube.
 const shortHead=check(cfg,"ok",fixture.replace(/<head>.*<\/head>/,"<head/>"));
 assert(shortHead.result.includes('<head><pen id="0"'));
 check(cfg);
-const other=check({...cfg,model:"other"},"ok",fixture,true);
+const other=check({...cfg,model:"deepseek-v4-flash"},"ok",fixture,true);
 assert.equal(other.requests.length,1);
 const mixed=check(cfg,"missing",long);
 assert.equal(mixed.result.match(/谷\d+/g).length,501);
@@ -176,3 +177,21 @@ const paste=check({...auto,telemetry:"true",
   telemetryToken:" "+ "a".repeat(64)+"\n"},"ok",body);
 assert.equal(paste.requests.filter(o=>o.url.includes("workers.dev")).length,1);
 assert.equal(paste.requests.find(o=>o.url.includes("workers.dev")).headers.Authorization,"Bearer "+"a".repeat(64));
+
+const budgetStatus=(opts)=> {
+  const r=check({...cfg,engine:"ai-strict", telemetry:true,telemetryToken:"a".repeat(64),...opts},"ok");
+  assert.equal(r.requests.length,1);
+  return JSON.parse(r.requests[0].body).find(e=>e.stage==="caption").reason;
+};
+assert.equal(budgetStatus({budgetPlan:"off"}),"budget_unconfigured");
+assert.equal(budgetStatus({dailyTokens:1}),"budget_estimate");
+assert.equal(budgetStatus({model:"other"}),"budget_unsupported_model");
+const date=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+const ledger={date,month:date.slice(0,7),today:0,tokens:0,monthly:0,pilot:0};
+for(const [field,value,mode,reason] of [
+  ["today",500000,"daily-monthly","budget_day"],["monthly",10000000,"daily-monthly","budget_month"],
+  ["pilot",500000,"pilot","budget_pilot"],["today","invalid","daily-monthly","budget_store"],
+]){
+  store.set("yt.loon.v3.budget.cny",JSON.stringify({...ledger,[field]:value}));
+  assert.equal(budgetStatus({budgetPlan:mode,keepBudget:true}),reason);
+}
