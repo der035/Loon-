@@ -23,10 +23,10 @@ telemetryLevel = select,"detail","summary",type=string,tag=遥测等级
 telemetryToken = input,"",type=string,tag=本地遥测写入凭证
 
 [Script]
-request if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js", {${mode}, ${autoTranslate}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with timeout=3, tag="YT字幕请求"
-response if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js", {${mode}, ${engine}, ${context}, ${base}, ${model}, ${apiKey}, ${style}, ${size}, ${order}, ${autoTranslate}, ${autoCC}, ${asrRebuild}, ${styleDiagnostic}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with requires_body=true, timeout=12, tag="YT字幕响应"
+request if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/dc05e5e523fd9868ab62ea03a2365719bae89731/yt.js", {${mode}, ${autoTranslate}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with timeout=3, tag="YT字幕请求"
+response if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/dc05e5e523fd9868ab62ea03a2365719bae89731/yt.js", {${mode}, ${engine}, ${context}, ${base}, ${model}, ${apiKey}, ${style}, ${size}, ${order}, ${autoTranslate}, ${autoCC}, ${asrRebuild}, ${styleDiagnostic}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with requires_body=true, timeout=12, tag="YT字幕响应"
 
-cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
+cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/dc05e5e523fd9868ab62ea03a2365719bae89731/yt.js", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
 
 [Mitm]
 hostname = www.youtube.com
