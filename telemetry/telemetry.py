@@ -138,7 +138,7 @@ def collect(token):
         server.serve_forever()
 
 
-def report(command, trace, limit):
+def report(command, trace, limit, since=None):
     if command == "status":
         connection = HTTPConnection("127.0.0.1", 18943, timeout=0.5)
         try:
@@ -153,6 +153,23 @@ def report(command, trace, limit):
             return
     db = sqlite3.connect((STATE / "events.sqlite").as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
+    if command == "session":
+        if since is None:
+            since = int(time.time()) - 1800
+        sql = """SELECT received, data FROM event
+                 WHERE received >= ? AND json_extract(data, '$.version') = '3.0.1'
+                 ORDER BY id DESC LIMIT ?"""
+        traces = {}
+        for row in reversed(db.execute(sql, (since, limit)).fetchall()):
+            event = json.loads(row["data"])
+            run = traces.setdefault(event["trace"], {"trace": event["trace"], "events": []})
+            event["received"] = row["received"]
+            run["events"].append(event)
+            if event["stage"] == "caption" and event.get("cues"):
+                run["coverage_percent"] = round(100 * event.get("translated", 0) / event["cues"], 1)
+        for run in traces.values():
+            print(json.dumps(run))
+        return
     if command in REPORTS:
         select, where, *group = REPORTS[command]
         columns = set(CHOICES) | NUMBERS | FLAGS | {"model"}
@@ -176,9 +193,10 @@ def report(command, trace, limit):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["serve", "status", "latest", "trace", *REPORTS])
+    parser.add_argument("command", choices=["serve", "status", "latest", "trace", "session", *REPORTS])
     parser.add_argument("trace", nargs="?")
     parser.add_argument("--limit", type=int, choices=range(1, 501), default=20, metavar="1..500")
+    parser.add_argument("--since", type=int, metavar="UNIX_SECONDS")
     args = parser.parse_args()
     os.umask(0o077)
     if args.command == "serve":
@@ -189,7 +207,7 @@ def main():
     else:
         if args.command == "trace" and not args.trace:
             parser.error("trace requires an ID")
-        report(args.command, args.trace, args.limit)
+        report(args.command, args.trace, args.limit, args.since)
 
 
 if __name__ == "__main__":

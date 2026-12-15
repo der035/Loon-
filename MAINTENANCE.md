@@ -68,3 +68,5 @@ DeepSeek 官方当前给出的非推理模型 ID 是 `deepseek-flash`。日限�
 Google 的 iOS 文档说明，YouTube 会延续在播放器中选择 CC 开关的状态，iOS「设置 → 辅助功能 → 字幕与隐藏式字幕」可开启 CC 与 SDH。实机先验证这一路径能否让后续视频自动发起字幕请求，同时核对手动关闭行为。插件 `autoCC` 仍仅为预留；没有播放器响应改写或新的 MITM 范围。参考 [YouTube iOS 字幕设置](https://support.google.com/youtube/answer/100078?co=GENIE.Platform%3DiOS)。
 
 Worker 按 `telemetry/cloudflare/wrangler.json` 部署。轮换时只在本机更换专用密钥文件并同步更新 Worker 的 `WRITE_TOKEN` Secret，然后重启项目服务、更新 Loon 本地凭证并重跑公网鉴权测试。停用 V3 可立即恢复原生通路；可再启用 V1 稳定订阅。任何回滚均无需变更现有 Tunnel。
+
+iPhone 联调操作、原生 CC 验收判据及待批次的 ¥0.50 DeepSeek 独立预算见 [IPHONE-ACCEPTANCE.md](IPHONE-ACCEPTANCE.md)。本机可运行 `python3 telemetry/telemetry.py session --since UNIX_SECONDS --limit 300` 查询 3.0.1 会话。准备时 SQLite 尚无 3.0.1 事件。
