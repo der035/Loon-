@@ -1,6 +1,6 @@
 #!name = YouTube 字幕诊断与翻译 V3 实验版
 #!desc = 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
-#!version = 3.0.7
+#!version = 3.0.8
 #!system = iOS
 
 [Argument]
@@ -23,10 +23,10 @@ telemetryLevel = select,"detail","summary",type=string,tag=遥测等级
 telemetryToken = input,"",type=string,tag=本地遥测写入凭证
 
 [Script]
-http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js?v=3.0.7,argument={mode,autoTranslate,telemetry,telemetryLevel,telemetryToken},timeout=3,tag=YT字幕请求
-http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js?v=3.0.7,argument={mode,engine,context,base,model,apiKey,style,size,order,autoTranslate,autoCC,asrRebuild,styleDiagnostic,telemetry,telemetryLevel,telemetryToken},requires-body=true,timeout=12,tag=YT字幕响应
+request if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js", {${mode}, ${autoTranslate}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with timeout=3, tag="YT字幕请求"
+response if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js", {${mode}, ${engine}, ${context}, ${base}, ${model}, ${apiKey}, ${style}, ${size}, ${order}, ${autoTranslate}, ${autoCC}, ${asrRebuild}, ${styleDiagnostic}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with requires_body=true, timeout=12, tag="YT字幕响应"
 
-cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js?v=3.0.7", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
+cron "*/5 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/71cf9398638d4d4195c6fcb426413addc5dc377e/yt.js", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
 
 [Mitm]
 hostname = www.youtube.com

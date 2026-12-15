@@ -35,9 +35,20 @@ for(const kind of ["timeout","redirect","ok","dual"]){
  assert.deepEqual(run(mode,clean,200),{});
 }
 assert(!/SECRET|Hello|https:/.test(logs.join("")));
-for(const l of fs.readFileSync("YouTube.plugin","utf8").split("\n").filter(l=>l.startsWith("http-"))){
- const re=new RegExp(l.split(" ")[1]);assert(re.test(url)&&!re.test(url.replace("timedtext","timedtext2")));assert(l.includes("argument={mode"));
+const pluginText=fs.readFileSync("YouTube.plugin","utf8");
+const hooks=pluginText.split("\n").filter(line=>/^(request|response) if /.test(line));
+assert.equal(hooks.length,2);
+for(const line of hooks){
+ const match=line.match(/~= \/(.*)\/ then script\("([^"]+)", \{(.*)\}\) with /);
+ assert(match);
+ const [,guard,script,params]=match;
+ const re=new RegExp(guard);
+ assert(re.test(url)&&!re.test(url.replace("timedtext","timedtext2")));
+ assert(script.endsWith("/yt.js"));
+ assert(params.includes("${mode}"));
 }
+assert(hooks[1].includes("requires_body=true"));
+assert.equal(pluginText.match(/https:\/\/raw.githubusercontent.com[^"]+/g).length,3);
 
 const secret=require("crypto").randomBytes(18).toString("hex");
 const cfg={mode:"dual",engine:"deepseek",telemetryToken:"a".repeat(64),apiKey:secret,base:"https://api.deepseek.com",model:"deepseek-flash"};
@@ -57,6 +68,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
  function handle(o,cb){
    if (o.url.includes("workers.dev")) {
      cloud.push(o);
+     if (opt.cloudTrap) throw Error("auxiliary network unavailable");
      if (o.url.endsWith("/reserve") && kind!=="budget-offline")
        cb(null,{status:kind==="budget-full"?429:200},JSON.stringify({remaining_microcny:990000,reserved_microcny:10000}));
      if (o.url.endsWith("/settle"))
@@ -86,7 +98,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
    later(()=>{parallel--;cb(null,{status},reply)},kind==="slow" && ai ? 4100 : 20);
  }
  js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:opt.httpStatus||200,body:xml,headers:opt.headers},$argument:opt,Date:Clock,
-   $persistentStore:{read:k=>store.get(k),write:(v,k)=>{if(opt.storageFail && k.includes("outbox")) throw Error("store failed");store.set(k,v);return true}},
+   $persistentStore:{read:k=>{if(opt.brokenStorage) throw Error("read failed");return store.get(k)},write:(v,k)=>{if(opt.brokenStorage || (opt.storageFail && k.includes("outbox"))) throw Error("store failed");store.set(k,v);return true}},
    $httpClient:{post:handle,get:handle},console:{log:x=>logs.push(x)},setTimeout:later,$done:r=>{out.push(r); completedAt=clock}});
  while(events.length) {events.sort((a,b)=>a[0]-b[0]);const [t,f]=events.shift();clock=t;f()}
  assert.equal(out.length,1);
@@ -136,7 +148,7 @@ assert.equal(inputs(a.requests[1]).before.length,3);assert.equal(inputs(a.reques
 assert.equal(check({mode:"single"},"ok",long).peak,4);
 const plugin=fs.readFileSync("YouTube.plugin","utf8");
 assert(plugin.includes('apiKey = input,""') && !plugin.includes(secret));
-assert(!plugin.split("\n").find(l=>l.startsWith("http-request")).includes("apiKey"));
+assert(!plugin.split("\n").find(l=>l.startsWith("request if")).includes("apiKey"));
 assert.equal(plugin.match(/^hostname = .*$/gm).join(""),"hostname = www.youtube.com");
 const shortHead=check(cfg,"ok",fixture.replace(/<head>.*<\/head>/,"<head/>"));
 assert(shortHead.result.includes('<head><pen id="0"'));
@@ -199,8 +211,10 @@ function runCron(online){
   return requests;
 }
 store.delete(outboxKey);
-const paste=check({...auto,...telemetryConfig},"ok",body);
+const paste=check({...auto,...telemetryConfig,cloudTrap:true},"ok",body);
 assert.equal(paste.requests.length,1);
+assert.equal(paste.cloud.length,0);
+assert.equal(paste.completedAt,20);
 assert.equal(runCron(false).length,1);
 assert.equal(runCron(false).length,1);
 assert.equal(runCron(true).length,0);
@@ -247,3 +261,14 @@ check({mode:"dual"},"ok",fixture);
 const strictAfterGoogle=check(paid,"usage",fixture,true);
 assert.equal(strictAfterGoogle.requests.length,1);
 assert(strictAfterGoogle.result.includes("译0") && !strictAfterGoogle.result.includes("谷0"));
+
+const noStore=check({...auto,...telemetryConfig,brokenStorage:true,cloudTrap:true},"ok",body);
+assert(noStore.result.includes("谷0"));
+assert.equal(noStore.cloud.length,0);
+const noBudgetNetwork=check({...cfg,engine:"ai-strict",cloudTrap:true},"ok",body);
+assert.equal(noBudgetNetwork.result,undefined);
+assert.equal(noBudgetNetwork.requests.length,0);
+assert.equal(noBudgetNetwork.completedAt,0);
+const invalidInput=check({...auto,...telemetryConfig},"ok","<html>failed</html>");
+assert.equal(invalidInput.result,undefined);
+assert.equal(invalidInput.cloud.length,0);

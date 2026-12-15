@@ -2,17 +2,14 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.7", algorithm = "4";
-  const config = typeof $argument === "object" && $argument || {};
+  const version = "3.0.8", algorithm = "4";
+  let config = {};
   const diagnostics = [];
   let trace, finished = false;
   const cloudURL = "https://aa-youtube-telemetry.aa-tools.workers.dev";
   const telemetryKey = "yt.loon.v3.telemetry.outbox";
   const settlementKey = "yt.loon.v3.budget.hourly.settlements";
-  const telemetryToken = typeof config.telemetryToken === "string" ? config.telemetryToken.trim() : "";
-  const cloudEnabled = /^[a-f0-9]{64}$/.test(telemetryToken);
-  const telemetry = (config.telemetry === true || config.telemetry === "true") && cloudEnabled;
-  const acknowledged = new Set();
+  let telemetryToken = "", cloudEnabled = false, telemetry = false;
   let remaining;
   function randomID() {
     return Array.from({length:8}, ()=>
@@ -25,10 +22,10 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       closed=true;
       callback(err,res,data);
     };
-    setTimeout(()=>finish(true),timeout);
     try {
+      setTimeout(()=>finish(true),timeout);
       $httpClient.post({url:cloudURL+path,timeout,"auto-redirect":false,"auto-cookie":false,insecure:false,
-        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/3.0.7",
+        headers:{"Content-Type":"application/json","User-Agent":"yt-loon-telemetry/3.0.8",
           Authorization:"Bearer "+telemetryToken},body:JSON.stringify(value)},finish);
     } catch (_) { finish(true); }
   }
@@ -38,10 +35,6 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     const event=Object.assign({trace,event_id:randomID(),occurred_ms:Date.now(),version,algorithm,stage},fields);
     if (Number.isInteger(remaining)) event.remaining_microcny=remaining;
     diagnostics.push(event);
-    // Loon may end an in-flight upload at $done. Unacknowledged events are also queued.
-    if (telemetry) cloudPost("/v1/events",[event],2500,(err,res)=>{
-      if (!err && Number(res && res.status)===204) acknowledged.add(event.event_id);
-    });
   }
   function readSettlements() {
     try {
@@ -118,7 +111,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     try {
       if (telemetry && diagnostics.length) {
         const queue = outbox();
-        const unsent=diagnostics.filter(event=>!acknowledged.has(event.event_id));
+        const unsent=diagnostics.slice();
         while (unsent.length)
           queue.push({id:randomID(),at:Date.now(),attempts:0,events:unsent.splice(0,8)});
         $persistentStore.write(JSON.stringify(queue.slice(-32)),telemetryKey);
@@ -126,23 +119,24 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     } catch (_) {}
     $done(result || {});
   }
-  if (typeof $request === "undefined" || !$request) return tick();
-  const started=Date.now(), deadline=started+5500;
-  try {
-    const legacy=$persistentStore.read("yt.loon.v3.budget.cny");
-    if (legacy && !$persistentStore.read("yt.loon.v3.budget.archive") &&
-        $persistentStore.write(legacy,"yt.loon.v3.budget.archive"))
-      $persistentStore.write(null,"yt.loon.v3.budget.cny");
-  } catch (_) {}
+  let started, deadline;
   function fail() {
-    if (!finished) record("caption",{actual:"original",reason:"internal"});
-    end();
+    try {
+      if (!finished) record("caption",{actual:"original",reason:"internal"});
+    } finally { end(); }
   }
   try {
+    const arg = typeof $argument === "undefined" ? null : $argument;
+    if (arg && typeof arg==="object") config=arg;
+    telemetryToken=typeof config.telemetryToken==="string"?config.telemetryToken.trim():"";
+    cloudEnabled=/^[a-f0-9]{64}$/.test(telemetryToken);
+    telemetry=cloudEnabled && (config.telemetry===true || config.telemetry==="true");
+    if (typeof $request === "undefined" || !$request) return tick();
+    started=Date.now();
+    deadline=started+5500;
     const url = $request.url;
     if (!/^https:\/\/www\.youtube\.com\/api\/timedtext\?/.test(url) ||
         $request.method !== "GET") return end();
-    const arg = typeof $argument === "undefined" ? null : $argument;
     const mode = typeof arg === "string" ? arg.replace(/^mode=/,"") : arg && arg.mode;
     const fixing = mode === "single" || mode === "dual";
     const parts = url.slice(url.indexOf("?")+1).split("&");
@@ -154,9 +148,11 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     const srv3 = (field("fmt") || field("format")) === "srv3" ||
       (response && typeof response.body === "string" && /<timedtext\s[^>]*format=["']3["']/.test(response.body));
     const format = srv3 ? "srv3" : "other";
-    const age = Date.now() - Number($persistentStore.read(gate) || 0);
+    let gateTime=0;
+    try { gateTime=Number($persistentStore.read(gate) || 0); } catch (_) {}
+    const age = Date.now() - gateTime;
     const armed = age >= 0 && age < 86400000;
-    const auto = config.autoTranslate === true;
+    const auto = config.autoTranslate === true || config.autoTranslate === "true";
     record(response ? "response" : "request", {
       matched:true, mode:fixing ? mode : "observe", status, format,
       kind:field("kind")==="asr"?"asr":field("kind")?"unknown":"manual",
@@ -189,9 +185,11 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       return end({response:{status:302,headers:{Location:clean,"Cache-Control":"no-store"},body:""}});
     }
     if (translated) return end();
-    const raw = $persistentStore.read(key);
-    let token = raw && JSON.parse(raw);
-    if (raw && !$persistentStore.write(null,key)) return end();
+    let token;
+    try {
+      const raw = $persistentStore.read(key);
+      if (raw && $persistentStore.write(null,key)) token=JSON.parse(raw);
+    } catch (_) {}
     if (!token || token.expiresAt < Date.now()) {
       if (!auto || format !== "srv3") {
         if (auto) record("caption",{actual:"original",reason:"unsupported"});
@@ -208,13 +206,12 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
         response.body.length > 2000000) return end();
     if (token.trace && /^[a-f0-9]{32}$/.test(token.trace)) {
       trace = token.trace;
-      // The earlier response event may already have been sent. Later stages use the linked trace.
+      diagnostics[0].trace=trace;
     }
     token.asr = field("kind") === "asr";
     setTimeout(()=>{
       if (finished) return;
-      record("caption",{actual:"original",reason:"timeout"});
-      end();
+      try { record("caption",{actual:"original",reason:"timeout"}); } finally { end(); }
     },Math.max(1,deadline-Date.now()));
     translate(Object.assign({},arg,{mode}),token);
   } catch (_) { fail(); }
@@ -426,7 +423,7 @@ function reserveDeepSeek(model, input, output, done) {
     if (Number(res && res.status)===429) return done(null,"budget_hour");
     if (err || Number(res && res.status)!==200 || !Number.isInteger(reply.reserved_microcny))
       return done(null,"budget_unavailable");
-    done(id);
+    try { done(id); } catch (_) { fail(); }
   });
 }
 
@@ -590,6 +587,14 @@ function translate(opt, token) {
     key:String(opt.apiKey||"").trim()
   };
   const strict=opt.engine==="ai-strict";
+  if (strict || opt.engine==="deepseek") {
+    try {
+      const legacy=$persistentStore.read("yt.loon.v3.budget.cny");
+      if (legacy && !$persistentStore.read("yt.loon.v3.budget.archive") &&
+          $persistentStore.write(legacy,"yt.loon.v3.budget.archive"))
+        $persistentStore.write(null,"yt.loon.v3.budget.cny");
+    } catch (_) {}
+  }
   const ai=(strict || opt.engine==="deepseek") && /^[\x21-\x7e]+$/.test(cfg.key) &&
     /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[a-z0-9._~-]+)*$/i.test(cfg.base) &&
     /^[\w./:-]+$/.test(cfg.model);
