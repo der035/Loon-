@@ -1,6 +1,6 @@
 #!name = YouTube 字幕诊断与翻译 V3 实验版
 #!desc = 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
-#!version = 3.0.3
+#!version = 3.0.4
 #!system = iOS
 
 [Argument]
@@ -10,7 +10,8 @@ context = switch,true,type=boolean,tag=上下文分段
 base = input,"https://api.deepseek.com",type=string,tag=可信 Base URL
 model = input,"deepseek-flash",type=string,tag=模型
 budgetPlan = select,"off","pilot","daily-monthly",type=string,tag=DeepSeek 项目预算（默认关闭）
-dailyTokens = input,0,type=number,tag=每日 AI 预留 Token 上限（0 停用）
+dailyCny = input,0,type=number,tag=每日 AI 人民币额度（最高 0.50）
+dailyTokens = input,0,type=number,tag=旧版 Token 限额（人民币额度为空或为 0 时沿用）
 apiKey = input,"",type=string,tag=本地 API Key
 style = switch,false,type=boolean,tag=实验性双语样式
 size = select,75,80,85,90,95,100,type=number,tag=中文相对字号百分比
@@ -26,7 +27,7 @@ telemetryToken = input,"",type=string,tag=本地遥测写入凭证
 
 [Script]
 http-request ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/3c59c36c202556d347be9d2c464b77398c8e5e8d/yt.js,argument={mode,autoTranslate,telemetry,telemetryLevel,telemetryToken},timeout=3,tag=YT字幕请求
-http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/3c59c36c202556d347be9d2c464b77398c8e5e8d/yt.js,argument={mode,engine,context,base,model,apiKey,dailyTokens,budgetPlan,style,size,order,autoTranslate,autoCC,asrRebuild,styleDiagnostic,telemetry,telemetryLevel,telemetryToken},requires-body=true,timeout=12,tag=YT字幕响应
+http-response ^https:\/\/www\.youtube\.com\/api\/timedtext\? script-path=https://raw.githubusercontent.com/der035/Loon-/3c59c36c202556d347be9d2c464b77398c8e5e8d/yt.js,argument={mode,engine,context,base,model,apiKey,dailyTokens,dailyCny,budgetPlan,style,size,order,autoTranslate,autoCC,asrRebuild,styleDiagnostic,telemetry,telemetryLevel,telemetryToken},requires-body=true,timeout=12,tag=YT字幕响应
 
 [Mitm]
 hostname = www.youtube.com

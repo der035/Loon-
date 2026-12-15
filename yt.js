@@ -2,7 +2,7 @@
 (function () {
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.3", algorithm = "4";
+  const version = "3.0.4", algorithm = "4";
   const config = typeof $argument === "object" && $argument || {};
   const diagnostics = [];
   let trace, finished = false;
@@ -23,7 +23,7 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     setTimeout(finish, timeout);
     try {
       $httpClient.post({url, timeout, "auto-redirect":false, "auto-cookie":false, insecure:false,
-        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.2", Authorization:"Bearer "+token},
+        headers:{"Content-Type":"application/json", "User-Agent":"yt-loon-telemetry/3.0.4", Authorization:"Bearer "+token},
         body:JSON.stringify(diagnostics)}, finish);
     } catch (_) { finish(); }
   }
@@ -114,17 +114,17 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
 
   function send(method, options, callback) {
     let called = false;
-    function settle(err,res,data) {
+    function settle(err,res,data,deadline) {
       if (called || finished) return;
       called = true;
-      try { callback(err,res,data); } catch (_) { fail(); }
+      try { callback(err,res,data,deadline); } catch (_) { fail(); }
     }
     if (finished) return;
     options["auto-redirect"] = false;
     options["auto-cookie"] = false;
     options.insecure = false;
     try {
-      setTimeout(() => settle(true), options.timeout);
+      setTimeout(() => settle(true,null,null,true), options.timeout);
       $httpClient[method](options,settle);
     } catch (_) { settle(true); }
   }
@@ -313,14 +313,17 @@ function google(groups, source, timeout, done) {
 }
 
 function reserveDeepSeek(cfg, input, output) {
-  if (!["pilot","daily-monthly"].includes(cfg.budgetPlan) || cfg.dailyTokens===0)
-    return "budget_unconfigured";
-  if (!Number.isSafeInteger(cfg.dailyTokens) || cfg.dailyTokens<0)
+  if (!["pilot","daily-monthly"].includes(cfg.budgetPlan) ||
+      (cfg.dailyCny===0 && cfg.dailyTokens===0)) return "budget_unconfigured";
+  if (!Number.isFinite(cfg.dailyCny) || cfg.dailyCny<0 || cfg.dailyCny>0.5 ||
+      (cfg.dailyCny===0 && (!Number.isSafeInteger(cfg.dailyTokens) || cfg.dailyTokens<0)))
     return "budget_invalid";
+  const dailyCap = cfg.dailyCny>0 ? Math.floor(cfg.dailyCny*1000000) : 500000;
+  const tokenCap = cfg.dailyCny>0 ? Infinity : cfg.dailyTokens;
   if (cfg.base!=="https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model))
     return "budget_unsupported_model";
   const tokens = input+output, cost = input*2+output*8;
-  if (tokens>cfg.dailyTokens || cost>500000) return "budget_estimate";
+  if (tokens>tokenCap || cost>dailyCap) return "budget_estimate";
   const date = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
   const month = date.slice(0,7);
   const key = "yt.loon.v3.budget.cny";
@@ -335,7 +338,7 @@ function reserveDeepSeek(cfg, input, output) {
       return "budget_store";
     if (cfg.budgetPlan==="pilot" && priorPilot+cost>500000) return "budget_pilot";
     if (spentMonth+cost>10000000) return "budget_month";
-    if (spentToday+cost>500000 || tokensToday+tokens>cfg.dailyTokens) return "budget_day";
+    if (spentToday+cost>dailyCap || tokensToday+tokens>tokenCap) return "budget_day";
     const entry = {date,month,today:spentToday+cost,tokens:tokensToday+tokens,
       monthly:spentMonth+cost,pilot:priorPilot+(cfg.budgetPlan==="pilot"?cost:0)};
     return $persistentStore.write(JSON.stringify(entry),key) ? null : "budget_store";
@@ -361,7 +364,7 @@ function deepseek(cfg,groups,rows,timeout,done) {
   const sentAt=Date.now();
   send("post",{url:cfg.base+"/chat/completions",timeout,
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
-    body},(err,res,data)=>{
+    body},(err,res,data,deadline)=>{
       let result = null, usage = {}, providerModel;
       if (!err && res && res.status===200) {
         try {
@@ -375,7 +378,7 @@ function deepseek(cfg,groups,rows,timeout,done) {
         } catch (_) {}
       }
       const detail = {requested:"deepseek",actual:"deepseek",status:Number(res && res.status)||0,
-        reason:result?"none":err?"transport":res && res.status===200?"parse":"http"};
+        reason:result?"none":deadline?"timeout":err?"transport":res && res.status===200?"parse":"http"};
       detail.elapsed_ms=Date.now()-sentAt;
       if (providerModel) detail.provider_model=providerModel;
       if (["deepseek-flash","deepseek-v4-flash","deepseek-v4-pro","deepseek-chat","deepseek-reasoner"].includes(cfg.model))
@@ -493,7 +496,7 @@ function translate(opt, token) {
     base:String(opt.base||"https://api.deepseek.com").trim().replace(/\/+$/,""),
     model:String(opt.model||"deepseek-flash").trim(),
     key:String(opt.apiKey||"").trim(),
-    dailyTokens:Number(opt.dailyTokens || 0), budgetPlan:opt.budgetPlan
+    dailyTokens:Number(opt.dailyTokens ?? 0), dailyCny:Number(opt.dailyCny ?? 0), budgetPlan:opt.budgetPlan
   };
   const strict=opt.engine==="ai-strict";
   const ai=(strict || opt.engine==="deepseek") && /^[\x21-\x7e]+$/.test(cfg.key) &&
@@ -574,7 +577,7 @@ function translate(opt, token) {
         }
         pump();
       };
-      if (isAI) deepseek(cfg,job,rows,Math.max(1,4500-(Date.now()-began)),complete);
+      if (isAI) deepseek(cfg,job,rows,Math.max(1,(strict?7500:4500)-(Date.now()-began)),complete);
       else google(job,token.sourceLang,Math.min(4000,Math.max(1,7700-(Date.now()-began))),complete);
     }
     if (!active) flush();

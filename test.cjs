@@ -65,7 +65,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      if(kind==="dup")translations[1]=translations[0];
      if(kind==="foreign")translations[0].id=100000;
      if(kind==="echo")translations[0].text=secret;
-     if(kind==="timeout"){later(()=>cb(null,{status},'{}'),7000);return}
+     if(kind==="timeout"){later(()=>cb(null,{status},'{}'),9000);return}
      if(kind==="redirect")status=302;
      reply=JSON.stringify({choices:[{message:{content:JSON.stringify({translations})}}]});
      if(kind==="broken"||kind==="both")reply='bad';
@@ -73,7 +73,7 @@ function check(opt,kind,xml=fixture,keep=false,requestURL=clean){
      const q=new URLSearchParams(o.body||new URL(o.url).search).get("q");
      reply=JSON.stringify([[[kind==="both"?"bad":q.replace(/@@YT(\d+)@@[^@]*/g,"@@YT$1@@ 谷$1")]]]);
    }
-   later(()=>{parallel--;cb(null,{status},reply)},20);
+   later(()=>{parallel--;cb(null,{status},reply)},kind==="slow" && ai ? 5100 : 20);
  }
  js.runInNewContext({$request:{url:requestURL,method:"GET"},$response:{status:200,body:xml},$argument:opt,
    $persistentStore:{read:k=>store.get(k),write:(v,k)=>{store.set(k,v);return true}},
@@ -195,3 +195,12 @@ for(const [field,value,mode,reason] of [
   store.set("yt.loon.v3.budget.cny",JSON.stringify({...ledger,[field]:value}));
   assert.equal(budgetStatus({budgetPlan:mode,keepBudget:true}),reason);
 }
+
+assert.equal(budgetStatus({dailyTokens:0,dailyCny:0.001}),"budget_estimate");
+assert.equal(budgetStatus({dailyTokens:0,dailyCny:0.51}),"budget_invalid");
+const yuan=check({...cfg,engine:"ai-strict",dailyTokens:0,dailyCny:0.5},"slow");
+assert.equal(yuan.requests.length,1);
+assert(yuan.result.includes("译0"));
+assert.equal(JSON.parse(yuan.requests[0].body).thinking.type,"disabled");
+const standardSlow=check(cfg,"slow");
+assert(standardSlow.result.includes("谷0"));
