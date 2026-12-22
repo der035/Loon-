@@ -1,5 +1,5 @@
 #!name=AA YouTube Card Probe (实验)
-#!desc=只修改视频现有信息卡片的提示文字与显示时间，不要求开启字幕；不构造广告，不调用广告接口。
+#!desc=v0.1.0｜只修改视频现有信息卡片的提示文字与显示时间，不要求开启字幕；不构造广告，不调用广告接口。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
