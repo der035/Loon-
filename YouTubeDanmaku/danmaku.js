@@ -1,4 +1,4 @@
-// AA YouTube Danmaku 0.1.3 — experimental JSON3 caption overlay
+// AA YouTube Danmaku 0.1.4 — experimental JSON3 caption overlay
 (function () {
   'use strict';
   const TAG = '[AA Danmaku] ';
@@ -69,7 +69,7 @@
     if(b.includes('\uFFFD') || /[\x00-\x08\x0e-\x1f]/.test(b.slice(0,128)))return 'binary-like';
     return 'unknown';
   }
-  function xmlProbe(body,format) {
+  function xmlProbe(body,format,fps=30) {
     const unchanged={body,marked:0,top:0,motion:0};
     // Never change the original caption text. SRV1 has no independent positions.
     if(format!=='SRV3'||/<!DOCTYPE|<!ENTITY/i.test(body)||body.includes('【顶部测试】')||body.includes('【滚动测试】'))return unchanged;
@@ -94,23 +94,31 @@
     };
     add(3000,Math.min(3000,end-3000),50,'【顶部测试】');
     const top=cues.length;
-    // A 4-second, 16-step position animation, not a native scrolling primitive.
-    for(let i=0;i<16;i++)add(8000+i*250,250,Math.round(88-i*76/15),'【滚动测试】');
+    // 4s animation at a bounded, configurable frame rate; use sub-percent coordinates.
+    fps=[10,20,30].includes(Number(fps))?Number(fps):30;
+    const frames=fps*4;
+    for(let i=0;i<frames;i++){
+      const t=8000+Math.round(i*4000/frames);
+      const next=8000+Math.round((i+1)*4000/frames);
+      const x=Number((88-i*76/(frames-1)).toFixed(2));
+      add(t,next-t,x,'【滚动测试】');
+    }
     if(!cues.length)return unchanged;
     const head=defs.join('');
     if(/<\/head>/i.test(body))body=body.replace(/<\/head>/i,head+'</head>');
     else if(/<head\s*\/>/i.test(body))body=body.replace(/<head\s*\/>/i,'<head>'+head+'</head>');
     else if(!/<head\b/i.test(body))body=body.replace(/<body\b/i,'<head>'+head+'</head><body');
     else return unchanged;
-    for(const c of cues){
-      let inserted=false;
-      body=body.replace(/<p\b[^>]*>/gi,tag=>{
-        const a=tag.match(/\bt\s*=\s*["'](\d+)["']/);
-        if(!inserted&&a&&Number(a[1])>c.t){inserted=true;return c.xml+tag;}
-        return tag;
-      });
-      if(!inserted)body=body.replace(/<\/body>/i,c.xml+'</body>');
-    }
+    // Merge in one pass, avoiding a full XML scan for every animation frame.
+    let nextCue=0;
+    body=body.replace(/<p\b[^>]*>/gi,tag=>{
+      const a=tag.match(/\bt\s*=\s*["'](\d+)["']/);
+      if(!a)return tag;
+      let prefix='';
+      while(nextCue<cues.length&&cues[nextCue].t<Number(a[1]))prefix+=cues[nextCue++].xml;
+      return prefix+tag;
+    });
+    if(nextCue<cues.length)body=body.replace(/<\/body>/i,cues.slice(nextCue).map(c=>c.xml).join('')+'</body>');
     return {body,marked:0,top,motion:cues.length-top};
   }
   function run() {
@@ -127,7 +135,7 @@
         const old=Number($persistentStore.read(k)||0);
         if(old && now-old<15000)return;
         $persistentStore.write(String(now),k);
-        $notification.post('AA Danmaku 0.1.3','字幕诊断',s);
+        $notification.post('AA Danmaku 0.1.4','字幕诊断',s);
       }catch(_){}
     };
     try {
@@ -145,8 +153,8 @@
       try {doc=JSON.parse($response.body);} catch (_) {
         const format=inspectFormat($response.body);
         if(probe && (format==='SRV3'||format==='SRV1')){
-          const result=xmlProbe($response.body,format);
-          report(format+'；独立顶部='+result.top+'条，移动帧='+result.motion+'，原字幕未修改；'+meta);
+          const result=xmlProbe($response.body,format,args.motionFps);
+          report(format+'；独立顶部='+result.top+'条，移动帧='+result.motion+'，目标帧率='+([10,20,30].includes(Number(args.motionFps))?Number(args.motionFps):30)+'fps，原字幕未修改；'+meta);
           return done(result.top||result.marked?{body:result.body}:{});
         }
         report('跳过：'+format+'；'+meta);return done();
