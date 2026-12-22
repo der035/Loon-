@@ -1,15 +1,15 @@
 #!name=AA YouTube Card Probe (实验)
-#!desc=v0.1.6｜去头像及两条卡片同时显示实验；仅限已验证测试视频和字段结构。
+#!desc=v0.1.7｜默认恢复已验证15秒基准；去头像与双卡片为手动实验。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
 [Argument]
-cardMode = select,"avatar","two","baseline",tag=卡片测试模式,desc=avatar去头像；two两条重叠卡片；baseline原验证基准
+layoutExperiment = select,"baseline","avatar","two",tag=卡片测试模式,desc=baseline已验证基准；avatar与two仅用于实验
 
 [Script]
-request if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\// then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.6") with timeout=3, tag="AA Card Path"
-response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ && ${response.header['Content-Type']} ~= /protobuf/i then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.6", {${cardMode}}) with requires_body=true, binary_body_mode=true, timeout=5, tag="AA Card Probe"
-response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.6", {${cardMode}}) with requires_body=true, timeout=5, tag="AA Card Probe"
+request if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\// then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.7") with timeout=3, tag="AA Card Path"
+response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ && ${response.header['Content-Type']} ~= /protobuf/i then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.7", {${layoutExperiment}}) with requires_body=true, binary_body_mode=true, timeout=5, tag="AA Card Probe"
+response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.7", {${layoutExperiment}}) with requires_body=true, timeout=5, tag="AA Card Probe"
 
 [MITM]
 hostname = youtubei.googleapis.com, www.youtube.com
