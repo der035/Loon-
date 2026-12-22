@@ -1,4 +1,4 @@
-// AA YouTube Card Probe 0.1.1 — modify an existing native information-card teaser only.
+// AA YouTube Card Probe 0.1.2 — modify an existing native information-card teaser only.
 (function(){
  'use strict';
  function probe(obj) {
@@ -17,6 +17,12 @@
    return 'JSON：有 '+cards.length+' 张卡片，但没有兼容提示';
  }
  function run(){
+   // Request probe reports only endpoint path; never logs query parameters, headers or body.
+   if(typeof $response==='undefined'){
+     const path=(String($request.url||'').match(/https:\/\/[^/]+(\/youtubei\/v1\/[A-Za-z0-9_/-]+)/)||[])[1]||'unknown';
+     console.log('[AA Card Path] '+path);
+     return $done({});
+   }
    let message='unrecognized response',out={};
    try{
      const status=Number($response.status??$response.statusCode);
@@ -38,7 +44,7 @@
        const k='aa.youtube.card.notice',now=Date.now();
        if(now-Number($persistentStore.read(k)||0)>15000){
          $persistentStore.write(String(now),k);
-         $notification.post('AA Card Probe v0.1.1','原生信息卡片诊断',message);
+         $notification.post('AA Card Probe v0.1.2','原生信息卡片诊断',message);
        }
      }catch(_){}
    }catch(_){console.log('[AA Card Probe] error; unchanged');out={};}
