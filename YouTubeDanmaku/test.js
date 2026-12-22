@@ -38,3 +38,5 @@ assert(real.written.includes('Nice'));
 assert.equal(run({mode:'comments',key:'TEST_KEY',cached:real.written}).requests,0);
 assert.equal(run({mode:'comments',key:'TEST_KEY',apiStatus:403}).output.body,undefined);
 console.log('Loon runtime mock assertions passed');
+assert(JSON.parse(run().output.body).events.some(e=>e.segs?.some(s=>s.utf8==='【行内测试】Original subtitle')));
+console.log('Inline rendering control passed');
