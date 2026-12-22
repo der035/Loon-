@@ -1,4 +1,4 @@
-// AA YouTube Danmaku 0.1.1 — experimental JSON3 caption overlay
+// AA YouTube Danmaku 0.1.2 — experimental JSON3 caption overlay
 (function () {
   'use strict';
   const TAG = '[AA Danmaku] ';
@@ -56,6 +56,64 @@
     doc.events.sort((a,b)=>(a.tStartMs||0)-(b.tStartMs||0));
     return selected.length;
   }
+  function inspectFormat(body) {
+    const b=String(body).replace(/^\uFEFF/,'').trimStart();
+    const xml=b.replace(/^<\?xml[^>]*\?>\s*/i,'');
+    if(/^<timedtext\b[^>]*\bformat\s*=\s*["']3["']/i.test(xml))return 'SRV3';
+    if(/^<transcript(?:\s|>)/i.test(xml))return 'SRV1';
+    if(/^<timedtext(?:\s|>)/i.test(xml))return 'TimedText XML (other)';
+    if(/^WEBVTT(?:\s|$)/.test(b))return 'WebVTT';
+    if(/^<\s*(?:!DOCTYPE\s+html|html)\b/i.test(b))return 'HTML';
+    if(/^[[{]/.test(b))return 'JSON';
+    if(b.charCodeAt(0)===31 && b.charCodeAt(1)===139)return 'GZIP';
+    if(b.includes('\uFFFD') || /[\x00-\x08\x0e-\x1f]/.test(b.slice(0,128)))return 'binary-like';
+    return 'unknown';
+  }
+  function xmlProbe(body,format) {
+    if(/<!DOCTYPE|<!ENTITY/i.test(body) || body.includes('【行内测试】'))return {body,marked:0,top:0};
+    let marked=0,top=0;
+    if(format==='SRV1'){
+      if(!/<\/transcript\s*>\s*$/i.test(body))return {body,marked,top};
+      body=body.replace(/(<text\b[^>]*>)([^<][\s\S]*?)(<\/text>)/gi,(all,a,b,c)=>{
+        if(marked>=3||!b.trim())return all;
+        marked++;return a+'【行内测试】'+b+c;
+      });
+      return {body,marked,top};
+    }
+    if(format!=='SRV3'||!/<body\b[^>]*>[\s\S]*<\/body>\s*<\/timedtext>\s*$/i.test(body))return {body,marked,top};
+    const re=/<p\b([^>]*?)>([\s\S]*?)<\/p>/gi;
+    let end=0,m;
+    while((m=re.exec(body))){
+      const start=m[1].match(/\bt\s*=\s*["'](\d+)["']/),dur=m[1].match(/\bd\s*=\s*["'](\d+)["']/);
+      if(start)end=Math.max(end,Number(start[1])+(dur?Number(dur[1]):0));
+    }
+    body=body.replace(re,(all,attrs,inner)=>{
+      if(marked>=3||!inner.replace(/<[^>]+>/g,'').trim())return all;
+      marked++;
+      return '<p'+attrs+'>'+inner.replace(/^(\s*<s\b[^>]*>)?/i,(_,span)=>(span||'')+'【行内测试】')+'</p>';
+    });
+    if(end<4000)return {body,marked,top};
+    const ids=new Set(Array.from(body.matchAll(/<wp\b[^>]*\bid\s*=\s*["'](\d+)["']/gi),x=>Number(x[1])));
+    let id=1;while(ids.has(id))id++;
+    const definition='<wp id="'+id+'" ap="1" ah="50" av="8" rc="2" cc="40"/>';
+    if(/<\/head>/i.test(body))body=body.replace(/<\/head>/i,definition+'</head>');
+    else if(/<head\s*\/>/i.test(body))body=body.replace(/<head\s*\/>/i,'<head>'+definition+'</head>');
+    else if(!/<head\b/i.test(body))body=body.replace(/<body\b/i,'<head>'+definition+'</head><body');
+    else return {body,marked,top};
+    const cues=[3000,8000].filter(t=>t+1000<=end).map(t=>({t,xml:'<p t="'+t+'" d="'+Math.min(3000,end-t)+'" wp="'+id+'">【弹幕测试】顶部显示验证</p>'}));
+    top=cues.length;
+    // Insert before the first paragraph with a strictly later start; leave existing order untouched.
+    for(const c of cues){
+      let inserted=false;
+      body=body.replace(/<p\b[^>]*>/gi,tag=>{
+        const a=tag.match(/\bt\s*=\s*["'](\d+)["']/);
+        if(!inserted&&a&&Number(a[1])>c.t){inserted=true;return c.xml+tag;}
+        return tag;
+      });
+      if(!inserted)body=body.replace(/<\/body>/i,c.xml+'</body>');
+    }
+    return {body,marked,top};
+  }
   function run() {
     let finished=false;
     const done=(result={})=>{if(!finished){finished=true;$done(result);}};
@@ -70,7 +128,7 @@
         const old=Number($persistentStore.read(k)||0);
         if(old && now-old<15000)return;
         $persistentStore.write(String(now),k);
-        $notification.post('AA Danmaku 0.1.1','字幕诊断',s);
+        $notification.post('AA Danmaku 0.1.2','字幕诊断',s);
       }catch(_){}
     };
     try {
@@ -79,11 +137,21 @@
       const vid=videoId($request.url);
       const fmt=(String($request.url).match(/[?&]fmt=([A-Za-z0-9_-]{1,20})(?:&|$)/)||[])[1]||'未声明';
       const status=Number($response.status??$response.statusCode);
-      const meta='fmt='+fmt+'; HTTP='+status+'; body='+typeof $response.body;
+      const ct=Object.entries($response.headers||{}).find(([k])=>k.toLowerCase()==='content-type')?.[1];
+      const mime=String(ct||'未声明').split(';')[0].replace(/[^A-Za-z0-9+._/-]/g,'').slice(0,60);
+      const meta='fmt='+fmt+'; HTTP='+status+'; MIME='+mime+'; body='+typeof $response.body;
       if (!vid || (args.testVideo && args.testVideo.trim()!==vid)) {report('跳过：视频ID缺失或筛选不匹配；'+meta);return done();}
       if (status!==200 || typeof $response.body!=='string' || $response.body.length>4000000) {report('跳过：响应状态或正文不支持；'+meta);return done();}
       let doc;
-      try {doc=JSON.parse($response.body);} catch (_) {report('跳过：非 JSON3 格式；'+meta);return done();}
+      try {doc=JSON.parse($response.body);} catch (_) {
+        const format=inspectFormat($response.body);
+        if(probe && (format==='SRV3'||format==='SRV1')){
+          const result=xmlProbe($response.body,format);
+          report(format+'；顶部='+result.top+'条，行内='+result.marked+'条；'+meta);
+          return done(result.top||result.marked?{body:result.body}:{});
+        }
+        report('跳过：'+format+'；'+meta);return done();
+      }
       if(doc.wireMagic!=='pb3'||!Array.isArray(doc.events)){report('跳过：JSON 不是 JSON3 字幕；'+meta);return done();}
       function apply(cues) {
         try {const n=overlay(doc,cues); log('injected '+n+' cues');return done(n?{body:JSON.stringify(doc)}:{});}
@@ -126,6 +194,6 @@
       setTimeout(()=>{if(!finished){log('request deadline; original preserved');done();}},4200);
     }catch(_){report('脚本异常；已保留原始字幕');return done();}
   }
-  if(typeof module!=='undefined'&&module.exports)module.exports={videoId,captionEnd,commentsToCues,overlay};
+  if(typeof module!=='undefined'&&module.exports)module.exports={videoId,captionEnd,commentsToCues,overlay,inspectFormat,xmlProbe};
   else run();
 })();
