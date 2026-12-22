@@ -1,4 +1,4 @@
-// AA YouTube Card Probe 0.1.3 — modify an existing native information-card teaser only.
+// AA YouTube Card Probe 0.1.4 — modify an existing native information-card teaser only.
 (function(){
  'use strict';
  function probe(obj) {
@@ -37,7 +37,7 @@
    for(let i=0;i<10&&p<end;i++){const c=b[p++];n+=(c&127)*f;if(!(c&128))return {n,p};f*=128;}
    return null;
  }
- function fieldAt(b,start,end,target,depth=0){
+ function fieldAt(b,start,end,target,depth=0,path=[]){
    if(depth>32)return null;
    let p=start;
    while(p<end){
@@ -49,12 +49,39 @@
      const len=readVar(b,p,end);if(!len||!Number.isSafeInteger(len.n)||len.n<0||len.n>end-len.p)return null;
      const lo=len.p,hi=lo+len.n;
      if(target>=lo&&target<hi){
-       if(target===lo&&hi-lo>=18&&hi-lo<=180&&b.subarray(lo,hi).every(c=>c>=32&&c<=126))return {lo,hi};
-       return fieldAt(b,lo,hi,target,depth+1);
+       const trail=path.concat({id:Math.floor(tag.n/8),lo,hi});
+       if(target===lo&&hi-lo>=18&&hi-lo<=180&&b.subarray(lo,hi).every(c=>c>=32&&c<=126))return {lo,hi,path:trail};
+       return fieldAt(b,lo,hi,target,depth+1,trail);
      }
      p=hi;
    }
    return null;
+ }
+ // Only field numbers, wire types, lengths and bounded scalar values near the
+ // confirmed card text; no raw protobuf, string values, tracking or account data.
+ function shape(b,lo,hi,depth=0){
+   if(hi-lo>4096||depth>2)return null;
+   let p=lo,fields=[];
+   while(p<hi&&fields.length<48){
+     const t=readVar(b,p,hi);if(!t||!Number.isSafeInteger(t.n)||t.n<8||t.n>4294967295)return null;
+     p=t.p;const id=Math.floor(t.n/8),w=t.n%8;
+     if(w===0){const v=readVar(b,p,hi);if(!v)return null;p=v.p;fields.push(id+':v'+(Number.isSafeInteger(v.n)&&v.n<=120000?'='+v.n:''));}
+     else if(w===1||w===5){p+=w===1?8:4;if(p>hi)return null;fields.push(id+':fixed'+(w===1?64:32));}
+     else if(w===2){const l=readVar(b,p,hi);if(!l||!Number.isSafeInteger(l.n)||l.n>hi-l.p)return null;p=l.p;const e=p+l.n;
+       const nested=l.n>0&&l.n<=96&&depth<2?shape(b,p,e,depth+1):null;
+       fields.push(id+':len'+l.n+(nested&&nested.length?'('+nested.join(',')+')':''));
+       p=e;
+     }else return null;
+   }
+   return p===hi?fields:null;
+ }
+ function describePath(b,trail){
+   const route=trail.map(x=>x.id).join('/');
+   const frames=trail.slice(0,-1).slice(-5).map(x=>{
+     const fields=shape(b,x.lo,x.hi);
+     return 'F'+x.id+'['+(x.hi-x.lo)+'] '+(fields?fields.join(' '):'structure omitted');
+   });
+   return 'path='+route+'\n'+frames.join('\n');
  }
  function binaryProbe(input,request){
    const b=asBytes(input),req=asBytes(request);
@@ -69,7 +96,7 @@
    const out=new Uint8Array(b);
    const mark='AA CARD TEST';
    for(let i=field.lo;i<field.hi;i++)out[i]=i-field.lo<mark.length?mark.charCodeAt(i-field.lo):32;
-   return {message:'Protobuf：已等长改写 1 个已知测试文本字段；原长度='+b.length,body:out};
+   return {message:'Protobuf：已等长改写 1 个已知测试文本字段；原长度='+b.length,body:out,diagnostic:describePath(b,field.path)};
  }
  function run(){
    // Request probe reports only endpoint path; never logs query parameters, headers or body.
@@ -85,7 +112,7 @@
      const meta='；HTTP='+status+'；MIME='+mime+'；length='+($response.body?.length??0);
      if(status===200&&mime.includes('protobuf')){
        const r=binaryProbe($response.body,$request.body);
-       message=r.message;if(r.body)out={body:r.body};
+       message=r.message;if(r.body)out={body:r.body};if(r.diagnostic)console.log('[AA Card Shape] '+r.diagnostic);
      }else if(status===200&&typeof $response.body==='string'&&$response.body.length<5000000){
        let data;
        try{data=JSON.parse($response.body);}catch(_){}
@@ -102,7 +129,7 @@
        const k='aa.youtube.card.notice',now=Date.now();
        if(now-Number($persistentStore.read(k)||0)>15000){
          $persistentStore.write(String(now),k);
-         $notification.post('AA Card Probe v0.1.3','原生信息卡片诊断',message);
+         $notification.post('AA Card Probe v0.1.4','原生信息卡片诊断',message);
        }
      }catch(_){}
    }catch(_){console.log('[AA Card Probe] error; unchanged');out={};}
