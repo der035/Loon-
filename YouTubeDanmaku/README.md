@@ -1,4 +1,4 @@
-# AA YouTube Danmaku 0.1.4 — 实验版
+# AA YouTube Danmaku 0.1.5 — 实验版
 
 用于验证 iOS 原生 YouTube App 是否支持独立顶部字幕窗口。没有修改现有 Loon 配置、去广告插件、双语字幕或路由。
 
@@ -31,3 +31,5 @@
 参考：[Loon Script](https://nsloon.app/docs/Script/script_v2/)，[YouTube commentThreads.list](https://developers.google.com/youtube/data/reference/rest/v3/commentThreads/list)，[JSON3 样例](https://github.com/TeamNewPipe/NewPipe/issues/4096)。
 
 0.1.4：单次线性扫描合并字幕，位置精度0.01%，限10/20/30fps。默认单条4秒测试约新增11KB XML。实际iOS渲染帧率与小数定位需实机确认。
+
+0.1.5：默认60fps / 6秒 / 360帧，8–14秒测试；可选10/20/30/60fps及4/6/8秒。单条测试增加约33KB XML，不代表真实渲染帧率。若仍卡顿，字幕法不适合B站质感的多轨弹幕。
