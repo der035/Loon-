@@ -1,4 +1,4 @@
-// AA YouTube Danmaku 0.1.4 — experimental JSON3 caption overlay
+// AA YouTube Danmaku 0.1.5 — experimental JSON3 caption overlay
 (function () {
   'use strict';
   const TAG = '[AA Danmaku] ';
@@ -69,7 +69,7 @@
     if(b.includes('\uFFFD') || /[\x00-\x08\x0e-\x1f]/.test(b.slice(0,128)))return 'binary-like';
     return 'unknown';
   }
-  function xmlProbe(body,format,fps=30) {
+  function xmlProbe(body,format,fps=60,seconds=6) {
     const unchanged={body,marked:0,top:0,motion:0};
     // Never change the original caption text. SRV1 has no independent positions.
     if(format!=='SRV3'||/<!DOCTYPE|<!ENTITY/i.test(body)||body.includes('【顶部测试】')||body.includes('【滚动测试】'))return unchanged;
@@ -94,12 +94,14 @@
     };
     add(3000,Math.min(3000,end-3000),50,'【顶部测试】');
     const top=cues.length;
-    // 4s animation at a bounded, configurable frame rate; use sub-percent coordinates.
-    fps=[10,20,30].includes(Number(fps))?Number(fps):30;
-    const frames=fps*4;
+    // Bounded, configurable animation duration and frame rate; use sub-percent coordinates.
+    fps=[10,20,30,60].includes(Number(fps))?Number(fps):60;
+    seconds=[4,6,8].includes(Number(seconds))?Number(seconds):6;
+    const duration=seconds*1000;
+    const frames=fps*seconds;
     for(let i=0;i<frames;i++){
-      const t=8000+Math.round(i*4000/frames);
-      const next=8000+Math.round((i+1)*4000/frames);
+      const t=8000+Math.round(i*duration/frames);
+      const next=8000+Math.round((i+1)*duration/frames);
       const x=Number((88-i*76/(frames-1)).toFixed(2));
       add(t,next-t,x,'【滚动测试】');
     }
@@ -135,7 +137,7 @@
         const old=Number($persistentStore.read(k)||0);
         if(old && now-old<15000)return;
         $persistentStore.write(String(now),k);
-        $notification.post('AA Danmaku 0.1.4','字幕诊断',s);
+        $notification.post('AA Danmaku 0.1.5','字幕诊断',s);
       }catch(_){}
     };
     try {
@@ -153,8 +155,8 @@
       try {doc=JSON.parse($response.body);} catch (_) {
         const format=inspectFormat($response.body);
         if(probe && (format==='SRV3'||format==='SRV1')){
-          const result=xmlProbe($response.body,format,args.motionFps);
-          report(format+'；独立顶部='+result.top+'条，移动帧='+result.motion+'，目标帧率='+([10,20,30].includes(Number(args.motionFps))?Number(args.motionFps):30)+'fps，原字幕未修改；'+meta);
+          const result=xmlProbe($response.body,format,args.motionFps,args.motionSeconds);
+          report(format+'；独立顶部='+result.top+'条，移动帧='+result.motion+'，目标帧率='+([10,20,30,60].includes(Number(args.motionFps))?Number(args.motionFps):60)+'fps，滚动时长='+([4,6,8].includes(Number(args.motionSeconds))?Number(args.motionSeconds):6)+'s，原字幕未修改；'+meta);
           return done(result.top||result.marked?{body:result.body}:{});
         }
         report('跳过：'+format+'；'+meta);return done();
