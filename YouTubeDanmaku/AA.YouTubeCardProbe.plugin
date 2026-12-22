@@ -1,12 +1,12 @@
 #!name=AA YouTube Card Probe (实验)
-#!desc=v0.1.3｜Protobuf 已知卡片文字等长改写测试，限定 Rick Astley 测试视频。
+#!desc=v0.1.4｜已验证原生卡片文字改写；新增卡片字段结构及时序候选诊断。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
 [Script]
-request if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\// then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.3") with timeout=3, tag="AA Card Path"
-response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ && ${response.header['Content-Type']} ~= /protobuf/i then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.3") with requires_body=true, binary_body_mode=true, timeout=5, tag="AA Card Probe"
-response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.3") with requires_body=true, timeout=5, tag="AA Card Probe"
+request if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\// then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.4") with timeout=3, tag="AA Card Path"
+response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ && ${response.header['Content-Type']} ~= /protobuf/i then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.4") with requires_body=true, binary_body_mode=true, timeout=5, tag="AA Card Probe"
+response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.4") with requires_body=true, timeout=5, tag="AA Card Probe"
 
 [MITM]
 hostname = youtubei.googleapis.com, www.youtube.com
