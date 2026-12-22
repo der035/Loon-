@@ -40,3 +40,14 @@ assert.equal(run({mode:'comments',key:'TEST_KEY',apiStatus:403}).output.body,und
 console.log('Loon runtime mock assertions passed');
 assert(JSON.parse(run().output.body).events.some(e=>e.segs?.some(s=>s.utf8==='【行内测试】Original subtitle')));
 console.log('Inline rendering control passed');
+const {inspectFormat,xmlProbe}=require('./danmaku');
+const srv3='<?xml version="1.0"?><timedtext format="3"><body><p t="0" d="5000">One</p><p t="5000" d="5000"><s p="1">Two</s></p><p t="10000" d="5000">Three</p></body></timedtext>';
+assert.equal(inspectFormat(srv3),'SRV3');
+const x=xmlProbe(srv3,'SRV3');
+assert.equal(x.marked,3);assert.equal(x.top,2);assert(x.body.includes('<head><wp id="1"'));assert(x.body.includes('<s p="1">【行内测试】Two</s>'));
+assert(x.body.indexOf('t="3000"')<x.body.indexOf('t="5000"'));
+assert.equal(xmlProbe(x.body,'SRV3').marked,0);
+const srv1='<transcript><text start="0" dur="4">One</text></transcript>';
+assert.equal(inspectFormat(srv1),'SRV1');assert.equal(xmlProbe(srv1,'SRV1').marked,1);
+assert.equal(inspectFormat('WEBVTT\n'),'WebVTT');assert.equal(inspectFormat('\x08\x01\x00'),'binary-like');
+console.log('XML and diagnostic tests passed');
