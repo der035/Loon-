@@ -1,10 +1,10 @@
 #!name=AA YouTube Card Probe (实验)
-#!desc=v0.1.0｜只修改视频现有信息卡片的提示文字与显示时间，不要求开启字幕；不构造广告，不调用广告接口。
+#!desc=v0.1.1｜原生信息卡片测试；增加响应格式及卡片数量诊断，不调用广告接口。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
 [Script]
-response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/player(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js") with requires_body=true, timeout=5, tag="AA Card Probe"
+response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.1") with requires_body=true, timeout=5, tag="AA Card Probe"
 
 [MITM]
 hostname = youtubei.googleapis.com, www.youtube.com
