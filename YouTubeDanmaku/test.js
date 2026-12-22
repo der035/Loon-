@@ -42,7 +42,7 @@ assert(JSON.parse(run().output.body).events.some(e=>e.segs?.some(s=>s.utf8==='Or
 const {inspectFormat,xmlProbe}=require('./danmaku');
 const srv3='<?xml version="1.0"?><timedtext format="3"><body><p t="0" d="5000">One</p><p t="5000" d="5000"><s p="1">Two</s></p><p t="10000" d="5000">Three</p></body></timedtext>';
 assert.equal(inspectFormat(srv3),'SRV3');
-const x=xmlProbe(srv3,'SRV3');
+const x=xmlProbe(srv3,'SRV3',30,4);
 assert.equal(x.marked,0);assert.equal(x.top,1);assert.equal(x.motion,120);
 assert(x.body.includes('<head><wp id="1"'));assert(x.body.includes('<s p="1">Two</s>'));
 assert(x.body.includes('ah="88" av="8"'));assert(x.body.includes('ah="12" av="8"'));
@@ -52,11 +52,20 @@ const srv1='<transcript><text start="0" dur="4">One</text></transcript>';
 assert.equal(inspectFormat(srv1),'SRV1');assert.equal(xmlProbe(srv1,'SRV1').body,srv1);
 console.log('Independent top/motion probe tests passed');
 
-assert.equal(xmlProbe(srv3,'SRV3',20).motion,80);
-assert.equal(xmlProbe(srv3,'SRV3',10).motion,40);
-assert.equal(xmlProbe(srv3,'SRV3',999).motion,120);
+assert.equal(xmlProbe(srv3,'SRV3',20,4).motion,80);
+assert.equal(xmlProbe(srv3,'SRV3',10,4).motion,40);
+assert.equal(xmlProbe(srv3,'SRV3',999,4).motion,240);
 const moving=Array.from(x.body.matchAll(/<p t="(\d+)" d="(\d+)" wp="\d+">【滚动测试】<\/p>/g),x=>[Number(x[1]),Number(x[2])]);
 assert.equal(moving.length,120);assert.equal(moving[0][0],8000);assert.equal(moving.at(-1)[0]+moving.at(-1)[1],12000);
 for(let i=1;i<moving.length;i++)assert.equal(moving[i][0],moving[i-1][0]+moving[i-1][1]);
 assert(x.body.includes('ah="87.36"'));
 console.log('Smooth motion frame timing and adjustable rate passed; added XML chars:',x.body.length-srv3.length);
+
+const smooth=xmlProbe(srv3,'SRV3');
+assert.equal(smooth.motion,360);
+const smoothFrames=Array.from(smooth.body.matchAll(/<p t="(\d+)" d="(\d+)" wp="\d+">【滚动测试】<\/p>/g),x=>[Number(x[1]),Number(x[2])]);
+assert.equal(smoothFrames.length,360);
+assert.equal(smoothFrames[0][0],8000);
+assert.equal(smoothFrames.at(-1)[0]+smoothFrames.at(-1)[1],14000);
+assert(smoothFrames.every(x=>x[1]===16||x[1]===17));
+console.log('60fps / 6 sec, 360 frames, extra XML chars:',smooth.body.length-srv3.length);
