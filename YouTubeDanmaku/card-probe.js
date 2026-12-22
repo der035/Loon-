@@ -1,4 +1,4 @@
-// AA YouTube Card Probe 0.1.5 — modify an existing native information-card teaser only.
+// AA YouTube Card Probe 0.1.6 — modify an existing native information-card teaser only.
 (function(){
  'use strict';
  function probe(obj) {
@@ -41,6 +41,7 @@
    if(depth>32)return null;
    let p=start;
    while(p<end){
+     const begin=p;
      const tag=readVar(b,p,end);if(!tag||!Number.isSafeInteger(tag.n)||tag.n<8||tag.n>4294967295)return null;
      p=tag.p;const wire=tag.n%8;
      if(wire===0){const v=readVar(b,p,end);if(!v)return null;p=v.p;continue;}
@@ -49,7 +50,7 @@
      const len=readVar(b,p,end);if(!len||!Number.isSafeInteger(len.n)||len.n<0||len.n>end-len.p)return null;
      const lo=len.p,hi=lo+len.n;
      if(target>=lo&&target<hi){
-       const trail=path.concat({id:Math.floor(tag.n/8),lo,hi});
+       const trail=path.concat({id:Math.floor(tag.n/8),begin,keyEnd:tag.p,lo,hi});
        if(target===lo&&hi-lo>=18&&hi-lo<=180&&b.subarray(lo,hi).every(c=>c>=32&&c<=126))return {lo,hi,path:trail};
        return fieldAt(b,lo,hi,target,depth+1,trail);
      }
@@ -87,11 +88,12 @@
  function directFields(b,lo,hi){
    let p=lo,fields=[];
    while(p<hi&&fields.length<64){
+     const begin=p;
      const t=readVar(b,p,hi);if(!t||!Number.isSafeInteger(t.n)||t.n<8||t.n>4294967295)return null;
      p=t.p;const id=Math.floor(t.n/8),w=t.n%8;
-     if(w===0){const v=readVar(b,p,hi);if(!v)return null;fields.push({id,w,lo:p,hi:v.p,value:v.n});p=v.p;}
-     else if(w===1||w===5){const e=p+(w===1?8:4);if(e>hi)return null;fields.push({id,w,lo:p,hi:e});p=e;}
-     else if(w===2){const l=readVar(b,p,hi);if(!l||!Number.isSafeInteger(l.n)||l.n>hi-l.p)return null;p=l.p;const e=p+l.n;fields.push({id,w,lo:p,hi:e});p=e;}
+     if(w===0){const v=readVar(b,p,hi);if(!v)return null;fields.push({id,w,begin,keyEnd:t.p,lo:p,hi:v.p,value:v.n});p=v.p;}
+     else if(w===1||w===5){const e=p+(w===1?8:4);if(e>hi)return null;fields.push({id,w,begin,keyEnd:t.p,lo:p,hi:e});p=e;}
+     else if(w===2){const l=readVar(b,p,hi);if(!l||!Number.isSafeInteger(l.n)||l.n>hi-l.p)return null;p=l.p;const e=p+l.n;fields.push({id,w,begin,keyEnd:t.p,lo:p,hi:e});p=e;}
      else return null;
    }
    return p===hi?fields:null;
@@ -108,7 +110,64 @@
    out[end[0].lo]=(target&127)|128;out[end[0].lo+1]=target>>>7;
    return '候选时间：6001→15001 ms（待实测确认）';
  }
- function binaryProbe(input,request){
+ // Preserve unknown fields byte-for-byte, re-encoding only lengths of changed ancestors.
+ function join(...parts){
+   const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let i=0;
+   for(const p of parts){out.set(p,i);i+=p.length;}return out;
+ }
+ function varBytes(n){
+   const a=[];do{const x=n%128;n=Math.floor(n/128);a.push(x+(n?128:0));}while(n);return Uint8Array.from(a);
+ }
+ function repack(b,f,payload){return join(b.subarray(f.begin,f.keyEnd),varBytes(payload.length),payload);}
+ function editInside(b,parent,changes){
+   let pos=parent.lo;const p=[];
+   for(const c of changes.sort((a,b)=>a.f.begin-b.f.begin)){
+     if(c.f.begin<pos||c.f.hi>parent.hi)throw Error('invalid edit');
+     p.push(b.subarray(pos,c.f.begin),c.bytes);pos=c.f.hi;
+   }
+   return join(...p,b.subarray(pos,parent.hi));
+ }
+ function singleField(fields,id,w){const a=fields?.filter(x=>x.id===id&&x.w===w);return a?.length===1?a[0]:null;}
+ function testCardLayout(b,out,trail,mode){
+   const unchanged={body:out,message:'头像/多卡片未改写：结构不匹配'};
+   if(trail.slice(-5).map(x=>x.id).join('/')!=='504877364/4/1/1/1')return unchanged;
+   const root=trail[trail.length-5],card=trail[trail.length-4],info=trail[trail.length-3];
+   const rootFields=directFields(b,root.lo,root.hi),cardFields=directFields(b,card.lo,card.hi),infoFields=directFields(b,info.lo,info.hi);
+   if(singleField(rootFields,4,2)?.lo!==card.lo||singleField(cardFields,1,2)?.lo!==info.lo||!infoFields)return unchanged;
+   const avatar=singleField(infoFields,2,2);
+   const hosts=['https://yt3.ggpht.com','https://yt3.googleusercontent.com','https://yt3.googleusercontent.com/','https://yt3.ggpht.com/'];
+   const hasAvatar=avatar&&hosts.some(h=>findAll(b.subarray(avatar.lo,avatar.hi),h,1).length);
+   if(!hasAvatar)return {body:out,message:'头像字段候选 F2 未检测到已知频道头像域名，未删除'};
+   const leaf=trail.at(-1);
+   const changeText=(src,mark)=>{const cp=new Uint8Array(src);for(let i=leaf.lo;i<leaf.hi;i++)cp[i]=i-leaf.lo<mark.length?mark.charCodeAt(i-leaf.lo):32;return cp;};
+   function build(label,range){
+     const src=changeText(out,label);
+     const infoPayload=editInside(src,info,[{f:avatar,bytes:new Uint8Array(0)}]);
+     const edits=[{f:info,bytes:repack(src,info,infoPayload)}];
+     if(range){
+       const timing=singleField(cardFields,2,2),inner=timing&&directFields(b,timing.lo,timing.hi);
+       const st=singleField(inner,1,0),en=singleField(inner,2,0);
+       if(!st||!en||st.value!==1||en.value!==6001)throw Error('timing differs');
+       const scalar=(f,n)=>join(b.subarray(f.begin,f.keyEnd),varBytes(n));
+       const tp=editInside(src,timing,[{f:st,bytes:scalar(st,range[0])},{f:en,bytes:scalar(en,range[1])}]);
+       edits.push({f:timing,bytes:repack(src,timing,tp)});
+     }
+     return repack(src,card,editInside(src,card,edits));
+   }
+   try{
+     const first=build(mode==='two'?'AA CARD ONE':'AA NO AVATAR',mode==='two'?[1,8001]:null);
+     const replacement=mode==='two'?join(first,build('AA CARD TWO',[3001,12001])):first;
+     let changed=editInside(out,root,[{f:card,bytes:replacement}]);
+     // Replace the root message, then rebuild each verified enclosing length.
+     for(let i=trail.length-5;i>=0;i--){
+       const child=trail[i],parent=i?trail[i-1]:{lo:0,hi:out.length};
+       changed=editInside(out,parent,[{f:child,bytes:repack(out,child,changed)}]);
+     }
+     if(changed.length>5000000)return unchanged;
+     return {body:changed,message:mode==='two'?'已移除头像候选；双卡片实验 ONE=0–8s、TWO=3–12s（是否支持同时显示待验）':'已移除经域名核对的头像候选字段 F2（待实测）'};
+   }catch(_){return {body:out,message:'头像/多卡片重建失败，保留仅文字/时长改写'};}
+ }
+ function binaryProbe(input,request,mode="avatar"){
    const b=asBytes(input),req=asBytes(request);
    if(!b||b.length>5000000)return {message:'Protobuf 正文对象不可读取或过大'};
    const vid='dQw4w9WgXcQ';
@@ -122,7 +181,8 @@
    const duration=testDuration(b,out,field.path);
    const mark=duration.startsWith('候选时间')?'AA CARD 15S':'AA CARD TEST';
    for(let i=field.lo;i<field.hi;i++)out[i]=i-field.lo<mark.length?mark.charCodeAt(i-field.lo):32;
-   return {message:'Protobuf：已等长改写 1 个已知测试文本字段；原长度='+b.length+'；'+duration,body:out,diagnostic:describePath(b,field.path)};
+   const layout=mode==='baseline'?{body:out,message:'仅文字/时长基准测试'}:testCardLayout(b,out,field.path,mode==='two'?'two':'avatar');
+   return {message:'Protobuf：已改写测试卡片；原长度='+b.length+'；新长度='+layout.body.length+'；'+(layout.message.includes('双卡片实验')?'单卡时长实验已被双卡时间区间替代':duration)+'；'+layout.message,body:layout.body,diagnostic:describePath(b,field.path)};
  }
  function run(){
    // Request probe reports only endpoint path; never logs query parameters, headers or body.
@@ -137,7 +197,7 @@
      const mime=String(Object.entries($response.headers||{}).find(([k])=>k.toLowerCase()==='content-type')?.[1]||'unknown').split(';')[0].replace(/[^A-Za-z0-9+._/-]/g,'').slice(0,60);
      const meta='；HTTP='+status+'；MIME='+mime+'；length='+($response.body?.length??0);
      if(status===200&&mime.includes('protobuf')){
-       const r=binaryProbe($response.body,$request.body);
+       const r=binaryProbe($response.body,$request.body,typeof $argument==="object"&&$argument?$argument.cardMode:"avatar");
        message=r.message;if(r.body)out={body:r.body};if(r.diagnostic)console.log('[AA Card Shape] '+r.diagnostic);
      }else if(status===200&&typeof $response.body==='string'&&$response.body.length<5000000){
        let data;
@@ -155,7 +215,7 @@
        const k='aa.youtube.card.notice',now=Date.now();
        if(now-Number($persistentStore.read(k)||0)>15000){
          $persistentStore.write(String(now),k);
-         $notification.post('AA Card Probe v0.1.5','原生信息卡片诊断',message);
+         $notification.post('AA Card Probe v0.1.6','原生信息卡片诊断',message);
        }
      }catch(_){}
    }catch(_){console.log('[AA Card Probe] error; unchanged');out={};}
