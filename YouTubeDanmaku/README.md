@@ -1,4 +1,4 @@
-# AA YouTube Danmaku 0.1.0 — 实验版
+# AA YouTube Danmaku 0.1.1 — 实验版
 
 用于验证 iOS 原生 YouTube App 是否支持独立顶部字幕窗口。没有修改现有 Loon 配置、去广告插件、双语字幕或路由。
 
@@ -8,7 +8,7 @@
    https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/AA.YouTubeDanmaku.plugin
 2. 暂时禁用现有 YouTube 双语字幕插件；其他匹配 timedtext 的脚本也暂时停用。Loon 同一响应仅执行第一条匹配脚本。
 3. 默认 probe 模式不发起额外网络请求，不需要 API Key。可填入测试视频 11 位 ID 限定范围。
-4. 重新打开 YouTube，选择一段有普通字幕且超过 15 秒的视频，手动打开字幕，从头播放。预期 3 秒和 8 秒出现「【弹幕测试】」提示（不是用户真实弹幕），原字幕继续显示。
+4. 重新打开 YouTube，选择一段有普通字幕且超过 15 秒的视频，手动打开字幕，从头播放。预期 3 秒和 8 秒出现「【弹幕测试】」提示（不是用户真实弹幕），前三个原字幕事件另带「【行内测试】」标志。Loon 本地通知显示 HTTP 状态、fmt、注入数或跳过原因，每 15 秒最多一条；不记录字幕内容或请求凭证。
 5. 截图：竖屏/横屏、原字幕与顶部标记同时显示；查看 Loon AA Danmaku 日志（injected 或 skipped）。若视频使用非 JSON3 格式，脚本原样放行。
 6. 测完停用本插件、重新启用原双语插件，重新打开视频以恢复正常字幕。
 
