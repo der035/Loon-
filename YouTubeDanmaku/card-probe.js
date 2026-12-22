@@ -1,4 +1,4 @@
-// AA YouTube Card Probe 0.1.4 — modify an existing native information-card teaser only.
+// AA YouTube Card Probe 0.1.5 — modify an existing native information-card teaser only.
 (function(){
  'use strict';
  function probe(obj) {
@@ -83,6 +83,31 @@
    });
    return 'path='+route+'\n'+frames.join('\n');
  }
+ // Parse only the exact card ancestor and its immediate children.
+ function directFields(b,lo,hi){
+   let p=lo,fields=[];
+   while(p<hi&&fields.length<64){
+     const t=readVar(b,p,hi);if(!t||!Number.isSafeInteger(t.n)||t.n<8||t.n>4294967295)return null;
+     p=t.p;const id=Math.floor(t.n/8),w=t.n%8;
+     if(w===0){const v=readVar(b,p,hi);if(!v)return null;fields.push({id,w,lo:p,hi:v.p,value:v.n});p=v.p;}
+     else if(w===1||w===5){const e=p+(w===1?8:4);if(e>hi)return null;fields.push({id,w,lo:p,hi:e});p=e;}
+     else if(w===2){const l=readVar(b,p,hi);if(!l||!Number.isSafeInteger(l.n)||l.n>hi-l.p)return null;p=l.p;const e=p+l.n;fields.push({id,w,lo:p,hi:e});p=e;}
+     else return null;
+   }
+   return p===hi?fields:null;
+ }
+ function testDuration(b,out,trail){
+   if(trail.slice(-5).map(x=>x.id).join('/')!=='504877364/4/1/1/1')return '时长候选路径变化，未修改';
+   const parent=trail[trail.length-4],f=directFields(b,parent.lo,parent.hi);
+   const list=f?.filter(x=>x.id===2&&x.w===2);
+   if(list?.length!==1)return '时长候选不唯一，未修改';
+   const inner=directFields(b,list[0].lo,list[0].hi);
+   const start=inner?.filter(x=>x.id===1&&x.w===0),end=inner?.filter(x=>x.id===2&&x.w===0);
+   if(start?.length!==1||end?.length!==1||start[0].value!==1||end[0].value!==6001||end[0].hi-end[0].lo!==2)return '时长候选值不匹配，未修改';
+   const target=15001;
+   out[end[0].lo]=(target&127)|128;out[end[0].lo+1]=target>>>7;
+   return '候选时间：6001→15001 ms（待实测确认）';
+ }
  function binaryProbe(input,request){
    const b=asBytes(input),req=asBytes(request);
    if(!b||b.length>5000000)return {message:'Protobuf 正文对象不可读取或过大'};
@@ -94,9 +119,10 @@
    const field=fieldAt(b,0,b.length,candidates[0]);
    if(!field)return {message:'Protobuf：候选存在但不是可确认的完整文本字段，未修改'};
    const out=new Uint8Array(b);
-   const mark='AA CARD TEST';
+   const duration=testDuration(b,out,field.path);
+   const mark=duration.startsWith('候选时间')?'AA CARD 15S':'AA CARD TEST';
    for(let i=field.lo;i<field.hi;i++)out[i]=i-field.lo<mark.length?mark.charCodeAt(i-field.lo):32;
-   return {message:'Protobuf：已等长改写 1 个已知测试文本字段；原长度='+b.length,body:out,diagnostic:describePath(b,field.path)};
+   return {message:'Protobuf：已等长改写 1 个已知测试文本字段；原长度='+b.length+'；'+duration,body:out,diagnostic:describePath(b,field.path)};
  }
  function run(){
    // Request probe reports only endpoint path; never logs query parameters, headers or body.
@@ -129,7 +155,7 @@
        const k='aa.youtube.card.notice',now=Date.now();
        if(now-Number($persistentStore.read(k)||0)>15000){
          $persistentStore.write(String(now),k);
-         $notification.post('AA Card Probe v0.1.4','原生信息卡片诊断',message);
+         $notification.post('AA Card Probe v0.1.5','原生信息卡片诊断',message);
        }
      }catch(_){}
    }catch(_){console.log('[AA Card Probe] error; unchanged');out={};}
