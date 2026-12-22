@@ -1,4 +1,4 @@
-# AA YouTube Danmaku 0.1.3 — 实验版
+# AA YouTube Danmaku 0.1.4 — 实验版
 
 用于验证 iOS 原生 YouTube App 是否支持独立顶部字幕窗口。没有修改现有 Loon 配置、去广告插件、双语字幕或路由。
 
@@ -8,7 +8,7 @@
    https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/AA.YouTubeDanmaku.plugin
 2. 暂时禁用现有 YouTube 双语字幕插件；其他匹配 timedtext 的脚本也暂时停用。Loon 同一响应仅执行第一条匹配脚本。
 3. 默认 probe 模式不发起额外网络请求，不需要 API Key。可填入测试视频 11 位 ID 限定范围。
-4. 重新打开 YouTube，选择一段有普通字幕且超过 15 秒的视频，手动打开字幕，从头播放。SRV3 第 3 秒出现「【顶部测试】」，第 8–12 秒出现 16 步右向左「【滚动测试】」；不修改原字幕。JSON3 仍做独立窗口测试；SRV1 原样放行。Loon 本地通知显示 HTTP 状态、fmt、注入数或跳过原因，每 15 秒最多一条；不记录字幕内容或请求凭证。
+4. 重新打开 YouTube，选择一段有普通字幕且超过 15 秒的视频，手动打开字幕，从头播放。SRV3 第 3 秒出现「【顶部测试】」，第 8–12 秒出现 默认 120 帧（30fps、33/34ms 一帧，可选20/10fps）右向左「【滚动测试】」；不修改原字幕。JSON3 仍做独立窗口测试；SRV1 原样放行。Loon 本地通知显示 HTTP 状态、fmt、注入数或跳过原因，每 15 秒最多一条；不记录字幕内容或请求凭证。
 5. 截图：竖屏/横屏、原字幕与顶部标记同时显示；查看 Loon AA Danmaku 日志（injected 或 skipped）。若视频使用非 JSON3 格式，脚本原样放行。
 6. 测完停用本插件、重新启用原双语插件，重新打开视频以恢复正常字幕。
 
@@ -29,3 +29,5 @@
 测试：node YouTubeDanmaku/test.js
 
 参考：[Loon Script](https://nsloon.app/docs/Script/script_v2/)，[YouTube commentThreads.list](https://developers.google.com/youtube/data/reference/rest/v3/commentThreads/list)，[JSON3 样例](https://github.com/TeamNewPipe/NewPipe/issues/4096)。
+
+0.1.4：单次线性扫描合并字幕，位置精度0.01%，限10/20/30fps。默认单条4秒测试约新增11KB XML。实际iOS渲染帧率与小数定位需实机确认。
