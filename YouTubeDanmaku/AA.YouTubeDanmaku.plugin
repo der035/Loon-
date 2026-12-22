@@ -1,16 +1,17 @@
 #!name=AA YouTube Danmaku (实验版)
-#!desc=v0.1.4｜SRV3 平滑滚动测试，默认30fps/120帧，支持20/10fps；原字幕不变。
+#!desc=v0.1.5｜SRV3 60fps/6秒平滑上限测试；可调帧率及速度，原字幕不变。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
 [Argument]
-motionFps = select,30,20,10,type=number,tag=滚动测试帧率,desc=30更平滑；若闪烁或跳帧可改20或10
+motionFps = select,60,30,20,10,type=number,tag=滚动测试帧率,desc=60为目标帧率；播放器未必达到
+motionSeconds = select,6,4,8,type=number,tag=弹幕通过时长(秒),desc=越大越慢
 mode = select,"probe","comments",tag=模式,desc=probe为合成测试标记；comments为真实带时间戳评论
 apiKey = input,type=string,tag=Google API Key,desc=仅comments模式需要；不要分享此参数
 testVideo = input,type=string,tag=测试视频ID,desc=可选；填写11位ID时仅对此视频生效
 
 [Script]
-response if ${url} ~= /^https:\/\/(?:www\.|m\.)?youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/danmaku.js?v=0.1.4", {${mode}, ${apiKey}, ${testVideo}, ${motionFps}}) with requires_body=true, timeout=8, tag="AA Danmaku"
+response if ${url} ~= /^https:\/\/(?:www\.|m\.)?youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/danmaku.js?v=0.1.5", {${mode}, ${apiKey}, ${testVideo}, ${motionFps}, ${motionSeconds}}) with requires_body=true, timeout=8, tag="AA Danmaku"
 
 [MITM]
 hostname = www.youtube.com, m.youtube.com, youtube.com
