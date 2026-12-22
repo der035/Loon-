@@ -1,0 +1,40 @@
+const assert=require('node:assert/strict');
+const {videoId,commentsToCues,overlay}=require('./danmaku');
+const make=()=>({wireMagic:'pb3',wpWinPositions:[{}, {apPoint:6}],wsWinStyles:[{}],events:[{id:1,tStartMs:0,dDurationMs:15000,wpWinPosId:1},{wWinId:1,tStartMs:1000,dDurationMs:14000,segs:[{utf8:'Original subtitle'}]}]});
+const wrap=textOriginal=>({snippet:{topLevelComment:{snippet:{textOriginal}}}});
+assert.equal(videoId('https://www.youtube.com/api/timedtext?lang=en&v=abcDEF123_-&fmt=json3'),'abcDEF123_-');
+assert.equal(videoId('https://www.youtube.com/api/timedtext?v=invalid'),null);
+assert.deepEqual(commentsToCues(['0:05 Wow','1:02:03 Great','No timestamp','0:20 https://spam.example','1:70:02 Invalid','4:99 bad'].map(wrap)),[{ms:5000,text:'Wow'},{ms:3723000,text:'Great'}]);
+const doc=make();const original=JSON.stringify(doc.events);
+assert.equal(overlay(doc,[{ms:3000,text:'【弹幕测试】one'},{ms:4000,text:'Too close'},{ms:8000,text:'two'},{ms:18000,text:'too late'}]),2);
+assert.deepEqual(doc.events.filter(e=>e.id===1||e.wWinId===1),JSON.parse(original));
+assert.equal(doc.events.find(e=>e.id===2).wpWinPosId,2);
+assert.equal(overlay(doc,[{ms:3000,text:'【弹幕测试】one'}]),0);
+assert.equal(overlay({events:[]},[{ms:0,text:'test'}]),0);
+assert.equal(overlay(make(),[{ms:15000,text:'past end'}]),0);
+console.log('8 assertions passed');
+const vm=require('node:vm'), fs=require('node:fs');
+const code=fs.readFileSync(__dirname+'/danmaku.js','utf8');
+function run({mode='probe',key='',body=JSON.stringify(make()),status=200,apiStatus=200,apiBody='{}',cached=null,testVideo=''}={}) {
+  let calls=0, requests=0, output, written;
+  vm.runInNewContext(code,{
+    $argument:{mode,apiKey:key,testVideo},$request:{url:'https://www.youtube.com/api/timedtext?v=abcDEF123_-&fmt=json3'},
+    $response:{status,body},$persistentStore:{read:()=>cached,write:s=>{written=s;}},
+    $httpClient:{get:(opts,cb)=>{requests++;assert.equal(opts.headers['x-goog-api-key'],key);assert(!opts.url.includes(key));cb(null,{status:apiStatus},apiBody);}},
+    $done:r=>{calls++;output=r;},setTimeout:fn=>fn(),console:{log(){}}
+  });
+  assert.equal(calls,1);
+  return {requests,output,written};
+}
+assert.equal(JSON.parse(run().output.body).events.length,5);
+assert.equal(run({body:'<xml/>'}).output.body,undefined);
+assert.equal(run({status:403}).output.body,undefined);
+assert.equal(run({testVideo:'otherVideo1'}).output.body,undefined);
+assert.equal(run({mode:'comments'}).requests,0);
+const real=run({mode:'comments',key:'TEST_KEY',apiBody:JSON.stringify({items:[wrap('0:05 Nice')]})});
+assert.equal(real.requests,1);
+assert.equal(JSON.parse(real.output.body).events.at(-1).segs[0].utf8,'Nice');
+assert(real.written.includes('Nice'));
+assert.equal(run({mode:'comments',key:'TEST_KEY',cached:real.written}).requests,0);
+assert.equal(run({mode:'comments',key:'TEST_KEY',apiStatus:403}).output.body,undefined);
+console.log('Loon runtime mock assertions passed');
