@@ -1,4 +1,4 @@
-// AA YouTube Danmaku 0.1.2 — experimental JSON3 caption overlay
+// AA YouTube Danmaku 0.1.3 — experimental JSON3 caption overlay
 (function () {
   'use strict';
   const TAG = '[AA Danmaku] ';
@@ -70,39 +70,38 @@
     return 'unknown';
   }
   function xmlProbe(body,format) {
-    if(/<!DOCTYPE|<!ENTITY/i.test(body) || body.includes('【行内测试】'))return {body,marked:0,top:0};
-    let marked=0,top=0;
-    if(format==='SRV1'){
-      if(!/<\/transcript\s*>\s*$/i.test(body))return {body,marked,top};
-      body=body.replace(/(<text\b[^>]*>)([^<][\s\S]*?)(<\/text>)/gi,(all,a,b,c)=>{
-        if(marked>=3||!b.trim())return all;
-        marked++;return a+'【行内测试】'+b+c;
-      });
-      return {body,marked,top};
-    }
-    if(format!=='SRV3'||!/<body\b[^>]*>[\s\S]*<\/body>\s*<\/timedtext>\s*$/i.test(body))return {body,marked,top};
-    const re=/<p\b([^>]*?)>([\s\S]*?)<\/p>/gi;
+    const unchanged={body,marked:0,top:0,motion:0};
+    // Never change the original caption text. SRV1 has no independent positions.
+    if(format!=='SRV3'||/<!DOCTYPE|<!ENTITY/i.test(body)||body.includes('【顶部测试】')||body.includes('【滚动测试】'))return unchanged;
+    if(!/<body\b[^>]*>[\s\S]*<\/body>\s*<\/timedtext>\s*$/i.test(body))return unchanged;
     let end=0,m;
+    const re=/<p\b([^>]*?)>[\s\S]*?<\/p>/gi;
     while((m=re.exec(body))){
       const start=m[1].match(/\bt\s*=\s*["'](\d+)["']/),dur=m[1].match(/\bd\s*=\s*["'](\d+)["']/);
       if(start)end=Math.max(end,Number(start[1])+(dur?Number(dur[1]):0));
     }
-    body=body.replace(re,(all,attrs,inner)=>{
-      if(marked>=3||!inner.replace(/<[^>]+>/g,'').trim())return all;
-      marked++;
-      return '<p'+attrs+'>'+inner.replace(/^(\s*<s\b[^>]*>)?/i,(_,span)=>(span||'')+'【行内测试】')+'</p>';
-    });
-    if(end<4000)return {body,marked,top};
-    const ids=new Set(Array.from(body.matchAll(/<wp\b[^>]*\bid\s*=\s*["'](\d+)["']/gi),x=>Number(x[1])));
-    let id=1;while(ids.has(id))id++;
-    const definition='<wp id="'+id+'" ap="1" ah="50" av="8" rc="2" cc="40"/>';
-    if(/<\/head>/i.test(body))body=body.replace(/<\/head>/i,definition+'</head>');
-    else if(/<head\s*\/>/i.test(body))body=body.replace(/<head\s*\/>/i,'<head>'+definition+'</head>');
-    else if(!/<head\b/i.test(body))body=body.replace(/<body\b/i,'<head>'+definition+'</head><body');
-    else return {body,marked,top};
-    const cues=[3000,8000].filter(t=>t+1000<=end).map(t=>({t,xml:'<p t="'+t+'" d="'+Math.min(3000,end-t)+'" wp="'+id+'">【弹幕测试】顶部显示验证</p>'}));
-    top=cues.length;
-    // Insert before the first paragraph with a strictly later start; leave existing order untouched.
+    if(end<4000)return unchanged;
+    const used=new Set(Array.from(body.matchAll(/<wp\b[^>]*\bid\s*=\s*["'](\d+)["']/gi),x=>Number(x[1])));
+    let id=1;
+    const defs=[],cues=[];
+    const add=(t,d,x,text)=>{
+      if(t+d>end)return;
+      while(used.has(id))id++;
+      used.add(id);
+      defs.push('<wp id="'+id+'" ap="1" ah="'+x+'" av="8" rc="1" cc="40"/>');
+      cues.push({t,xml:'<p t="'+t+'" d="'+d+'" wp="'+id+'">'+text+'</p>'});
+      id++;
+    };
+    add(3000,Math.min(3000,end-3000),50,'【顶部测试】');
+    const top=cues.length;
+    // A 4-second, 16-step position animation, not a native scrolling primitive.
+    for(let i=0;i<16;i++)add(8000+i*250,250,Math.round(88-i*76/15),'【滚动测试】');
+    if(!cues.length)return unchanged;
+    const head=defs.join('');
+    if(/<\/head>/i.test(body))body=body.replace(/<\/head>/i,head+'</head>');
+    else if(/<head\s*\/>/i.test(body))body=body.replace(/<head\s*\/>/i,'<head>'+head+'</head>');
+    else if(!/<head\b/i.test(body))body=body.replace(/<body\b/i,'<head>'+head+'</head><body');
+    else return unchanged;
     for(const c of cues){
       let inserted=false;
       body=body.replace(/<p\b[^>]*>/gi,tag=>{
@@ -112,7 +111,7 @@
       });
       if(!inserted)body=body.replace(/<\/body>/i,c.xml+'</body>');
     }
-    return {body,marked,top};
+    return {body,marked:0,top,motion:cues.length-top};
   }
   function run() {
     let finished=false;
@@ -128,7 +127,7 @@
         const old=Number($persistentStore.read(k)||0);
         if(old && now-old<15000)return;
         $persistentStore.write(String(now),k);
-        $notification.post('AA Danmaku 0.1.2','字幕诊断',s);
+        $notification.post('AA Danmaku 0.1.3','字幕诊断',s);
       }catch(_){}
     };
     try {
@@ -147,7 +146,7 @@
         const format=inspectFormat($response.body);
         if(probe && (format==='SRV3'||format==='SRV1')){
           const result=xmlProbe($response.body,format);
-          report(format+'；顶部='+result.top+'条，行内='+result.marked+'条；'+meta);
+          report(format+'；独立顶部='+result.top+'条，移动帧='+result.motion+'，原字幕未修改；'+meta);
           return done(result.top||result.marked?{body:result.body}:{});
         }
         report('跳过：'+format+'；'+meta);return done();
@@ -158,16 +157,9 @@
         catch(_){log('overlay failed; original preserved');return done();}
       }
       if(probe){
-        const n=overlay(doc,[{ms:3000,text:MARK+'顶部显示验证'},{ms:8000,text:MARK+'原字幕应同时保留'}]);
-        let marked=0;
-        // Control test: prepend a clear marker to the first three original subtitle cues.
-        for(const e of doc.events){
-          if(marked>=3)break;
-          const seg=e.segs?.find(x=>typeof x.utf8==='string'&&x.utf8.trim()&&!x.utf8.startsWith(MARK));
-          if(seg&&!seg.utf8.includes('【行内测试】')){seg.utf8='【行内测试】'+seg.utf8;marked++;}
-        }
-        report('JSON3；顶部='+n+'条，行内='+marked+'条；'+meta);
-        return done(n||marked?{body:JSON.stringify(doc)}:{});
+        const n=overlay(doc,[{ms:3000,text:MARK+'顶部显示验证'},{ms:8000,text:MARK+'独立窗口验证'}]);
+        report('JSON3；顶部='+n+'条，原字幕未修改；'+meta);
+        return done(n?{body:JSON.stringify(doc)}:{});
       }
       const key=String(args.apiKey||'').trim();
       if(!key){log('comments mode requires your Google API key');return done();}
