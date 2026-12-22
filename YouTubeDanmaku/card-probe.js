@@ -1,4 +1,4 @@
-// AA YouTube Card Probe 0.1.6 — modify an existing native information-card teaser only.
+// AA YouTube Card Probe 0.1.7 — modify an existing native information-card teaser only.
 (function(){
  'use strict';
  function probe(obj) {
@@ -167,7 +167,7 @@
      return {body:changed,message:mode==='two'?'已移除头像候选；双卡片实验 ONE=0–8s、TWO=3–12s（是否支持同时显示待验）':'已移除经域名核对的头像候选字段 F2（待实测）'};
    }catch(_){return {body:out,message:'头像/多卡片重建失败，保留仅文字/时长改写'};}
  }
- function binaryProbe(input,request,mode="avatar"){
+ function binaryProbe(input,request,mode="baseline"){
    const b=asBytes(input),req=asBytes(request);
    if(!b||b.length>5000000)return {message:'Protobuf 正文对象不可读取或过大'};
    const vid='dQw4w9WgXcQ';
@@ -181,7 +181,7 @@
    const duration=testDuration(b,out,field.path);
    const mark=duration.startsWith('候选时间')?'AA CARD 15S':'AA CARD TEST';
    for(let i=field.lo;i<field.hi;i++)out[i]=i-field.lo<mark.length?mark.charCodeAt(i-field.lo):32;
-   const layout=mode==='baseline'?{body:out,message:'仅文字/时长基准测试'}:testCardLayout(b,out,field.path,mode==='two'?'two':'avatar');
+   const layout=!['avatar','two'].includes(mode)?{body:out,message:'仅文字/时长基准测试'}:testCardLayout(b,out,field.path,mode==='two'?'two':'avatar');
    return {message:'Protobuf：已改写测试卡片；原长度='+b.length+'；新长度='+layout.body.length+'；'+(layout.message.includes('双卡片实验')?'单卡时长实验已被双卡时间区间替代':duration)+'；'+layout.message,body:layout.body,diagnostic:describePath(b,field.path)};
  }
  function run(){
@@ -197,7 +197,7 @@
      const mime=String(Object.entries($response.headers||{}).find(([k])=>k.toLowerCase()==='content-type')?.[1]||'unknown').split(';')[0].replace(/[^A-Za-z0-9+._/-]/g,'').slice(0,60);
      const meta='；HTTP='+status+'；MIME='+mime+'；length='+($response.body?.length??0);
      if(status===200&&mime.includes('protobuf')){
-       const r=binaryProbe($response.body,$request.body,typeof $argument==="object"&&$argument?$argument.cardMode:"avatar");
+       const r=binaryProbe($response.body,$request.body,typeof $argument==="object"&&$argument?$argument.layoutExperiment:"baseline");
        message=r.message;if(r.body)out={body:r.body};if(r.diagnostic)console.log('[AA Card Shape] '+r.diagnostic);
      }else if(status===200&&typeof $response.body==='string'&&$response.body.length<5000000){
        let data;
@@ -215,7 +215,7 @@
        const k='aa.youtube.card.notice',now=Date.now();
        if(now-Number($persistentStore.read(k)||0)>15000){
          $persistentStore.write(String(now),k);
-         $notification.post('AA Card Probe v0.1.6','原生信息卡片诊断',message);
+         $notification.post('AA Card Probe v0.1.7','原生信息卡片诊断',message);
        }
      }catch(_){}
    }catch(_){console.log('[AA Card Probe] error; unchanged');out={};}
