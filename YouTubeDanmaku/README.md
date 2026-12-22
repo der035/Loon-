@@ -1,4 +1,4 @@
-# AA YouTube Danmaku 0.1.1 — 实验版
+# AA YouTube Danmaku 0.1.2 — 实验版
 
 用于验证 iOS 原生 YouTube App 是否支持独立顶部字幕窗口。没有修改现有 Loon 配置、去广告插件、双语字幕或路由。
 
@@ -21,7 +21,7 @@
 ## 已测试与限制
 
 - Node 单元测试与模拟 Loon 响应环境通过。没有真实手机或实际 Google API key，因此未验证真实网络请求和原生 iOS 渲染。
-- 仅处理 www/m/裸 youtube.com 的 /api/timedtext JSON3 返回，无法处理 protobuf、XML 或没有字幕的视频。
+- 处理 www/m/裸 youtube.com 的 /api/timedtext。JSON3 支持原模式；SRV3 支持顶部及行内测试，SRV1 支持行内测试。未知格式只报告 MIME 和结构类型，不修改；真实评论模式暂仅支持 JSON3。
 - 位置由播放器决定，可能忽略顶部窗口、替换原字幕或不显示；不是滚动弹幕。
 - 双语字幕并未合并。第一轮先验证独立渲染，再按用户真实在用的 DeepSeek 双语脚本进行合并。
 - 尚未接入 Dmooji/B站数据源；不使用未经验证的公共 API。
