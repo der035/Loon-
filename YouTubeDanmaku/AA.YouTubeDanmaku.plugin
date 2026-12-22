@@ -1,5 +1,5 @@
 #!name=AA YouTube Danmaku (实验版)
-#!desc=v0.1.1｜验证原生 YouTube 字幕顶部弹幕；实验时先停用双语字幕插件。增加顶部及行内测试标记和诊断通知。
+#!desc=v0.1.2｜验证原生 YouTube 字幕顶部弹幕；实验时先停用双语字幕插件。新增 SRV3/SRV1 XML 字幕测试及格式诊断。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
@@ -9,7 +9,7 @@ apiKey = input,type=string,tag=Google API Key,desc=仅comments模式需要；不
 testVideo = input,type=string,tag=测试视频ID,desc=可选；填写11位ID时仅对此视频生效
 
 [Script]
-response if ${url} ~= /^https:\/\/(?:www\.|m\.)?youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/danmaku.js?v=0.1.1", {${mode}, ${apiKey}, ${testVideo}}) with requires_body=true, timeout=8, tag="AA Danmaku"
+response if ${url} ~= /^https:\/\/(?:www\.|m\.)?youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/danmaku.js?v=0.1.2", {${mode}, ${apiKey}, ${testVideo}}) with requires_body=true, timeout=8, tag="AA Danmaku"
 
 [MITM]
 hostname = www.youtube.com, m.youtube.com, youtube.com
