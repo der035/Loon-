@@ -1,4 +1,4 @@
-// AA YouTube Danmaku 0.1.0 — experimental JSON3 caption overlay
+// AA YouTube Danmaku 0.1.1 — experimental JSON3 caption overlay
 (function () {
   'use strict';
   const TAG = '[AA Danmaku] ';
@@ -60,19 +60,47 @@
     let finished=false;
     const done=(result={})=>{if(!finished){finished=true;$done(result);}};
     const log=s=>console.log(TAG+s);
+    let probe=true;
+    const report=(s)=>{
+      log(s);
+      if(!probe || typeof $notification==='undefined')return;
+      try{
+        const k='aa.youtube.danmaku.probe_notice';
+        const now=Date.now();
+        const old=Number($persistentStore.read(k)||0);
+        if(old && now-old<15000)return;
+        $persistentStore.write(String(now),k);
+        $notification.post('AA Danmaku 0.1.1','字幕诊断',s);
+      }catch(_){}
+    };
     try {
       const args=typeof $argument==='object' && $argument ? $argument : {};
+      probe=args.mode!=='comments';
       const vid=videoId($request.url);
-      if (!vid || (args.testVideo && args.testVideo.trim()!==vid)) {log('skipped: video ID/filter');return done();}
-      if (Number($response.status)!==200 || typeof $response.body!=='string' || $response.body.length>4000000) {log('skipped: status/body');return done();}
+      const fmt=(String($request.url).match(/[?&]fmt=([A-Za-z0-9_-]{1,20})(?:&|$)/)||[])[1]||'未声明';
+      const status=Number($response.status??$response.statusCode);
+      const meta='fmt='+fmt+'; HTTP='+status+'; body='+typeof $response.body;
+      if (!vid || (args.testVideo && args.testVideo.trim()!==vid)) {report('跳过：视频ID缺失或筛选不匹配；'+meta);return done();}
+      if (status!==200 || typeof $response.body!=='string' || $response.body.length>4000000) {report('跳过：响应状态或正文不支持；'+meta);return done();}
       let doc;
-      try {doc=JSON.parse($response.body);} catch (_) {log('skipped: non-JSON3 caption format');return done();}
-      if(doc.wireMagic!=='pb3'||!Array.isArray(doc.events)){log('skipped: unrecognized caption format');return done();}
+      try {doc=JSON.parse($response.body);} catch (_) {report('跳过：非 JSON3 格式；'+meta);return done();}
+      if(doc.wireMagic!=='pb3'||!Array.isArray(doc.events)){report('跳过：JSON 不是 JSON3 字幕；'+meta);return done();}
       function apply(cues) {
         try {const n=overlay(doc,cues); log('injected '+n+' cues');return done(n?{body:JSON.stringify(doc)}:{});}
         catch(_){log('overlay failed; original preserved');return done();}
       }
-      if(args.mode!=='comments') return apply([{ms:3000,text:MARK+'顶部显示验证'},{ms:8000,text:MARK+'原字幕应同时保留'}]);
+      if(probe){
+        const n=overlay(doc,[{ms:3000,text:MARK+'顶部显示验证'},{ms:8000,text:MARK+'原字幕应同时保留'}]);
+        let marked=0;
+        // Control test: prepend a clear marker to the first three original subtitle cues.
+        for(const e of doc.events){
+          if(marked>=3)break;
+          const seg=e.segs?.find(x=>typeof x.utf8==='string'&&x.utf8.trim()&&!x.utf8.startsWith(MARK));
+          if(seg&&!seg.utf8.includes('【行内测试】')){seg.utf8='【行内测试】'+seg.utf8;marked++;}
+        }
+        report('JSON3；顶部='+n+'条，行内='+marked+'条；'+meta);
+        return done(n||marked?{body:JSON.stringify(doc)}:{});
+      }
       const key=String(args.apiKey||'').trim();
       if(!key){log('comments mode requires your Google API key');return done();}
       let cache=[];
@@ -96,7 +124,7 @@
         }catch(_){log('comment parse failed');return done();}
       });
       setTimeout(()=>{if(!finished){log('request deadline; original preserved');done();}},4200);
-    }catch(_){log('unexpected error; original preserved');return done();}
+    }catch(_){report('脚本异常；已保留原始字幕');return done();}
   }
   if(typeof module!=='undefined'&&module.exports)module.exports={videoId,captionEnd,commentsToCues,overlay};
   else run();
