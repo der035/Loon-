@@ -1,10 +1,11 @@
 #!name=AA YouTube Card Probe (实验)
-#!desc=v0.1.1｜原生信息卡片测试；增加响应格式及卡片数量诊断，不调用广告接口。
+#!desc=v0.1.2｜增加接口路径诊断及 next 响应测试，仅记录路径不记录请求内容。
 #!author=AA
 #!homepage=https://github.com/der035/Loon-/tree/main/YouTubeDanmaku
 
 [Script]
-response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.1") with requires_body=true, timeout=5, tag="AA Card Probe"
+request if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\// then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.2") with timeout=3, tag="AA Card Path"
+response if ${url} ~= /^https:\/\/(?:youtubei\.googleapis\.com|www\.youtube\.com)\/youtubei\/v1\/(?:player|get_watch|next)(?:\?|$)/ then script("https://raw.githubusercontent.com/der035/Loon-/main/YouTubeDanmaku/card-probe.js?v=0.1.2") with requires_body=true, timeout=5, tag="AA Card Probe"
 
 [MITM]
 hostname = youtubei.googleapis.com, www.youtube.com
