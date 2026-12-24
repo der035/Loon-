@@ -50,7 +50,7 @@ export class HourBudget {
     if(route==="status"){
       const now=Date.now();
       return this.storage.transactionSync(()=>{
-        const row=this.sql.exec("SELECT COALESCE(SUM(cost),0) AS used FROM charge WHERE settled_at IS NULL OR settled_at>?",now-HOUR).one();
+        const row=this.sql.exec("SELECT COALESCE(SUM(cost),0) AS used FROM charge WHERE reserved_at>?",now-HOUR).one();
         const pending=this.sql.exec("SELECT COUNT(*) AS n FROM charge WHERE settled_at IS NULL").one().n;
         return Response.json({protocol:2,remaining_microcny:Math.max(0,CAP-row.used),pending_count:pending},{headers:{"Cache-Control":"no-store"}});
       });
@@ -68,9 +68,10 @@ export class HourBudget {
     const now = Date.now();
     return this.storage.transactionSync(() => {
       const execute = (query,...args)=>this.sql.exec(query,...args);
-      // Keep IDs as replay tombstones. No expiry for unverified liabilities.
+      // Attribute charges to the immutable server-side reservation timestamp.
+      // Keep old rows and IDs permanently for reconciliation and replay protection.
       const remaining = () => Math.max(0,CAP-execute(
-        "SELECT COALESCE(SUM(cost),0) AS used FROM charge WHERE settled_at IS NULL OR settled_at>?",now-HOUR).one().used);
+        "SELECT COALESCE(SUM(cost),0) AS used FROM charge WHERE reserved_at>?",now-HOUR).one().used);
       const lookup = key => execute("SELECT reserved_at,settled,cost FROM charge WHERE id=?",key).toArray()[0];
       const respond = (status,extra={}) => Response.json({remaining_microcny:remaining(),...extra},
         {status,headers:{"Cache-Control":"no-store"}});
@@ -82,15 +83,15 @@ export class HourBudget {
         if (!legacy && (!count(value.occupied,256) || !(value.previous==="" || /^[0-9a-f]{32}$/.test(value.previous))))
           return respond(400);
         if (gate && gate.expires>now && (legacy ? !gate.owner.startsWith("legacy:") : gate.owner!==value.previous)) return respond(409);
-        const outstanding=execute("SELECT COUNT(*) AS n FROM charge WHERE settled_at IS NULL").one().n;
+        const outstanding=execute("SELECT COUNT(*) AS n FROM charge WHERE settled_at IS NULL AND reserved_at>?",now-HOUR).one().n;
         if (Math.max(legacy?0:value.occupied,outstanding)+jobs.length>256) return respond(409);
         const reserved=jobs.map(job=>({id:job.id,cost:price(job.input,0,job.output)}));
         const total=reserved.reduce((sum,job)=>sum+job.cost,0);
         if (total>remaining()) return respond(429);
         for (const job of reserved)
           execute("INSERT INTO charge(id,reserved_at,cost) VALUES(?,?,?)",job.id,now,job.cost);
-        // 8s covers one 5.5s caption runtime or 7s manual check. Expiry
-        // never frees a charge. The SQLite transaction also fences stale handoffs.
+        // 8s covers one 5.5s caption runtime or 7s manual check.
+        // The SQLite transaction also fences stale handoffs.
         execute("INSERT OR REPLACE INTO admission(singleton,owner,expires) VALUES(1,?,?)",legacy?"legacy:"+id:id,now+8000);
         return respond(200,{owner:id,reserved_microcny:total,reserved_ids:reserved.map(job=>job.id)});
       }

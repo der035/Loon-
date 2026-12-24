@@ -3,7 +3,7 @@
 const TIME = Object.freeze({response:5500, replyMargin:100, google:4000, strict:4500, ai:4500, minAIStart:1450});
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
 const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
-  const version = "3.0.13", algorithm = "5";
+  const version = "3.0.14", algorithm = "5";
   let config = {};
   const diagnostics = [];
   let trace, finished = false;
@@ -101,8 +101,8 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
       return $persistentStore.write(raw,indexKey) && $persistentStore.read(indexKey)===raw && writeView(list.map(x=>x.value.id));
     } catch (_) { return false; }
   }
-  function sendSettlement(entry, done) {
-    cloudPost("/v1/budget/settle",entry.value,1800,(err,res,data)=>{
+  function sendSettlement(entry, done, timeout=1800) {
+    cloudPost("/v1/budget/settle",entry.value,timeout,(err,res,data)=>{
       if (!err && Number(res && res.status)===200) {
         try {
           const receipt=JSON.parse(data || "{}");
@@ -110,7 +110,7 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
             throw Error("unconfirmed settlement");
           const updated=receipt.remaining_microcny;
           if (Number.isInteger(updated)) remaining=updated;
-          record("settlement",{trace:entry.trace,event_id:entry.value.id,selftest:!!entry.selftest,actual:"deepseek",
+          record("settlement",{trace:entry.trace,event_id:entry.value.id,occurred_ms:entry.at,selftest:!!entry.selftest,actual:"deepseek",
               model:entry.value.model,cost_microcny:receipt.cost_microcny});
           if ($persistentStore.read(indexKey)) {
             if ($persistentStore.write(null,receiptKey(entry.value.id))) updateView(entry.value.id,false);
@@ -134,7 +134,7 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
     } catch (_) { publishable=false;console.log("YT settlement not persisted"); }
     sendSettlement(entry,()=>{});
   }
-  function tick() {
+  function drainPending(onDone) {
     const saved=cloudEnabled?readSettlements():null;
     const backlog=saved||[];
     try { if (saved && $persistentStore.read(indexKey)) writeView(saved.map(x=>x.value.id)); } catch (_) {}
@@ -147,43 +147,47 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
     } catch (_) {}
     const list=backlog.slice(offset).concat(backlog.slice(0,offset)).slice(0,4);
     let pending=list.length+1;
-    const done=()=>{if (--pending===0) end();};
-    for (const entry of list) sendSettlement(entry,done);
+    const done=()=>{if (--pending===0) onDone();};
+    for (const entry of list) sendSettlement(entry,done,1200);
     flushTelemetry(done);
   }
   function outbox() {
     const saved = JSON.parse($persistentStore.read(telemetryKey) || "[]");
-    return Array.isArray(saved) ? saved.filter(item => item && item.at > Date.now()-3600000) : [];
+    return Array.isArray(saved) ? saved.filter(item => item && Array.isArray(item.events)) : [];
   }
+  // Only an active response/manual check drains this durable outbox.
+  // Keep original event timestamps; retry failures without time-based expiry.
   function flushTelemetry(done) {
     if (!telemetry) return done();
-    const ids = new Set();
-    let events = [];
+    let groups=[];
     try {
       for (const item of outbox()) {
-        const joined = events.concat(item.events);
-        if (joined.length>12 || JSON.stringify(joined).length>4000) break;
-        ids.add(item.id);
-        events = joined;
+        let group=groups[groups.length-1];
+        if (!group || group.events.length+item.events.length>12 ||
+            JSON.stringify(group.events.concat(item.events)).length>4000) {
+          if (groups.length>=4) break;
+          groups.push(group={ids:new Set(),events:[]});
+        }
+        group.ids.add(item.id);group.events=group.events.concat(item.events);
       }
     } catch (_) { return done(); }
-    if (!events.length) return done();
-    let sent = false;
-    function complete(success) {
-      if (sent) return;
-      sent = true;
-      try {
-        const queue = outbox().filter(item=>{
-          if (!ids.has(item.id)) return true;
-          if (success || item.attempts>=1) return false;
-          item.attempts=1;
-          return true;
-        });
-        $persistentStore.write(JSON.stringify(queue),telemetryKey);
-      } catch (_) {}
-      done();
-    }
-    cloudPost("/v1/events",events,3600,(err,res)=>complete(!err && Number(res && res.status)===204));
+    if (!groups.length) return done();
+    let pending=groups.length;
+    const acknowledged=new Set(), rejected=new Set();
+    for (const group of groups) cloudPost("/v1/events",group.events,1200,(err,res)=>{
+      const status=Number(res && res.status);
+      if (!err && status===204) for (const id of group.ids) acknowledged.add(id);
+      // Preserve even permanently rejected batches, but move them behind
+      // valid records so one bad event cannot permanently block the queue.
+      if (!err && (status===400||status===413)) for (const id of group.ids) rejected.add(id);
+      if (--pending===0) {
+        try {
+          const queue=outbox().filter(item=>!acknowledged.has(item.id));
+          $persistentStore.write(JSON.stringify(queue.filter(x=>!rejected.has(x.id)).concat(queue.filter(x=>rejected.has(x.id)))),telemetryKey);
+        } catch (_) {}
+        done();
+      }
+    });
   }
 
   function enqueue(events) {
@@ -193,17 +197,39 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
       while (unsent.length) {
         const part=unsent.splice(0,8);
         while (part.length>1 && JSON.stringify(part).length>3900) unsent.unshift(part.pop());
+        if (queue.length>=256) { console.log("YT diagnostic outbox full; older unsent events retained"); break; }
         queue.push({id:randomID(),at:Date.now(),attempts:0,events:part});
       }
-      return !!$persistentStore.write(JSON.stringify(queue.slice(-32)),telemetryKey);
+      return !!$persistentStore.write(JSON.stringify(queue),telemetryKey);
     } catch (_) { return false; }
   }
 
+  let retryPending=false, retryUntil=0, afterRetry=null;
+  function kickRetry() {
+    if (!cloudEnabled) return;
+    retryPending=true;
+    retryUntil=Date.now()+1250;
+    drainPending(()=>{
+      retryPending=false;
+      if (afterRetry) afterRetry();
+    });
+  }
   function end(result) {
     if (finished) return;
-    finished = true;
-    enqueue(diagnostics);
-    $done(result || {});
+    finished=true;
+    let sent=false;
+    const complete=()=>{
+      if (sent) return;
+      sent=true;
+      enqueue(diagnostics);
+      $done(result || {});
+    };
+    // Run concurrently with translation, never exceed its existing deadline.
+    // Cache hits may wait briefly only when there are pending transfers.
+    const wait=Math.max(0,Math.min(retryUntil,deadline?deadline-TIME.replyMargin:retryUntil)-Date.now());
+    if (!retryPending || !wait) return complete();
+    afterRetry=complete;
+    setTimeout(complete,wait);
   }
 
   function networkReason(err) {
@@ -287,7 +313,7 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
     telemetry=cloudEnabled && (config.telemetry===true || config.telemetry==="true");
     if (manualEntry || config.engine==="deepseek" || config.engine==="ai-strict") takeSnapshot();
     if (manualEntry) return selfTest();
-    if (typeof $request === "undefined" || !$request) return tick();
+    if (typeof $request === "undefined" || !$request) return end();
     started=Date.now();
     deadline=started+TIME.response;
     const url = $request.url;
@@ -300,6 +326,7 @@ const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
     const translated = !!field("tlang");
     const gate = "yt.loon.v1.429";
     const response = typeof $response !== "undefined" && $response;
+    if (response) kickRetry();
     const status = response ? Number(response.status) || 0 : 0;
     const srv3 = (field("fmt") || field("format")) === "srv3" ||
       (response && typeof response.body === "string" && /<timedtext\s[^>]*format=["']3["']/.test(response.body));

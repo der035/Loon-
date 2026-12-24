@@ -24,3 +24,18 @@ await post('settle',{...job(3),input:100,cached:0,output:10});
 q=await post('reserve-group',{jobs:[job(5)],occupied:0,previous:r.owner});assert.equal(q.status,200);
 q=await post('status',{});r=await q.json();assert(r.remaining_microcny<980000&&r.remaining_microcny>=0);
 console.log('PASS migration, old two requests, group authorization and handoff, duplicate prevention, token auth, existing liabilities intact');
+
+now+=3600001;
+q=await post('status',{});r=await q.json();
+assert.equal(r.remaining_microcny,1000000);
+assert(r.pending_count>0);
+assert.equal((await post('reserve',job(3))).status,409);
+q=await post('settle',{...job(4),input:100,cached:0,output:10});
+assert.equal(q.status,200);r=await q.json();assert.equal(r.remaining_microcny,1000000);
+assert.equal((await post('reserve-group',{jobs:[job(6)],occupied:0,previous:''})).status,200);
+q=await post('status',{});r=await q.json();const current=r.remaining_microcny;
+assert(current<1000000);
+q=await post('settle',{...job(2),input:100,cached:0,output:10});assert.equal(q.status,200);
+assert.equal((await q.json()).remaining_microcny,current);
+q=await post('settle',{...job(4),input:100,cached:0,output:10});assert.equal(q.status,200);assert.equal((await q.json()).remaining_microcny,current);
+console.log('PASS late and duplicate receipts preserve prior-hour attribution; new hourly cap unchanged');
