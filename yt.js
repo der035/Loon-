@@ -1,8 +1,9 @@
 // Adapted from CyberDoctor2023/yt-autotrans v2026.05.02.3 (MIT).
 (function () {
+const TIME = Object.freeze({response:5500, replyMargin:100, google:4000, strict:4500, ai:4500, minAIStart:1450});
 const sRegex = /<s\b([^>]*)>([\s\S]*?)<\/s>/g;
-const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
-  const version = "3.0.12", algorithm = "4";
+const attrRegex = /\s+([^\s=]+)=(?:"([^"]*)"|'([^']*)')/g;
+  const version = "3.0.13", algorithm = "5";
   let config = {};
   const diagnostics = [];
   let trace, finished = false;
@@ -12,6 +13,15 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
   let telemetryToken = "", cloudEnabled = false, telemetry = false;
   const manualEntry = false;
   let remaining, manual=false;
+  const handoffKey=settlementKey+".handoff", indexKey=settlementKey+".ids";
+  let predecessor="",owner="",publishable=true;
+  // Snapshot before reading any cached translations; never refresh it during a race.
+  function takeSnapshot() {
+    try {
+      const x=JSON.parse($persistentStore.read(handoffKey)||"null");
+      if (x && x.until>Date.now()) predecessor=x.id;
+    } catch (_) {}
+  }
   function randomID() {
     return Array.from({length:8}, ()=>
       Math.floor(Math.random()*65536).toString(16).padStart(4,"0")).join("");
@@ -31,30 +41,83 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     } catch (_) { finish(true); }
   }
   function record(stage, fields) {
-    if (diagnostics.length >= 64) return;
+    if (diagnostics.length >= 64) {
+      if (stage!=="caption") return;
+      diagnostics.pop();
+    }
     if (!trace) trace=randomID();
     const event=Object.assign({trace,event_id:randomID(),occurred_ms:Date.now(),version,algorithm,stage},fields);
+    if(event.reason==="partial")event.reason="parse";
     if (manual) event.selftest=true;
     if (Number.isInteger(remaining)) event.remaining_microcny=remaining;
     diagnostics.push(event);
   }
+  // Only the admitted producer writes this manifest. Each receipt is stored
+  // once under its unique id; Cron may clear it, never replace the manifest.
+  // The legacy list is a bounded view, not a lock or the sole recovery source.
+  const receiptKey=id=>settlementKey+".receipt."+id;
   function readSettlements() {
     try {
-      const list=JSON.parse($persistentStore.read(settlementKey)||"[]");
-      return Array.isArray(list)?list.filter(x=>x && x.at>Date.now()-3600000):[];
-    } catch (_) { return []; }
+      const raw=$persistentStore.read(indexKey);
+      if (!raw) {
+        const legacy=JSON.parse($persistentStore.read(settlementKey)||"[]");
+        return Array.isArray(legacy)&&legacy.every(x=>x && x.value && /^[0-9a-f]{32}$/.test(x.value.id))?legacy:null;
+      }
+      const ids=JSON.parse(raw);
+      if (!Array.isArray(ids)||ids.length>256||new Set(ids).size!==ids.length) return null;
+      const entries=[];
+      for (const id of ids) {
+        if (!/^[0-9a-f]{32}$/.test(id)) return null;
+        const saved=$persistentStore.read(receiptKey(id));
+        if (!saved) continue;
+        const entry=JSON.parse(saved);
+        if (entry.value.id!==id) return null;
+        entries.push(entry);
+      }
+      return entries;
+    } catch (_) { return null; }
+  }
+  function writeView(ids) {
+    if (ids.length>256) return false;
+    return $persistentStore.write(JSON.stringify(ids.map(id=>({value:{id}}))),settlementKey);
+  }
+  // Advisory only. Cron and each admitted writer rebuild it from the manifest.
+  function updateView(id,add) {
+    const view=JSON.parse($persistentStore.read(settlementKey)||"[]");
+    const ids=view.map(x=>x.value.id).filter(k=>k!==id);
+    if (add) ids.push(id);
+    return writeView(ids);
+  }
+  function claimSlots(jobs) {
+    try {
+      const list=readSettlements();
+      if (!list || list.length+jobs.length>256) return false;
+      if (!$persistentStore.read(indexKey)) {
+        for (const entry of list)
+          if (!$persistentStore.write(JSON.stringify(entry),receiptKey(entry.value.id))) return false;
+      }
+      const ids=list.map(x=>x.value.id).concat(jobs.map(x=>x.id));
+      const raw=JSON.stringify(ids);
+      return $persistentStore.write(raw,indexKey) && $persistentStore.read(indexKey)===raw && writeView(list.map(x=>x.value.id));
+    } catch (_) { return false; }
   }
   function sendSettlement(entry, done) {
     cloudPost("/v1/budget/settle",entry.value,1800,(err,res,data)=>{
-      if (!err && [200,404].includes(Number(res && res.status))) {
+      if (!err && Number(res && res.status)===200) {
         try {
           const receipt=JSON.parse(data || "{}");
+          if (receipt.settled_id!==entry.value.id || !Number.isSafeInteger(receipt.cost_microcny) || receipt.cost_microcny<=0)
+            throw Error("unconfirmed settlement");
           const updated=receipt.remaining_microcny;
           if (Number.isInteger(updated)) remaining=updated;
-          if (Number.isInteger(receipt.cost_microcny))
-            record("settlement",{trace:entry.trace,event_id:entry.value.id,selftest:!!entry.selftest,actual:"deepseek",
+          record("settlement",{trace:entry.trace,event_id:entry.value.id,selftest:!!entry.selftest,actual:"deepseek",
               model:entry.value.model,cost_microcny:receipt.cost_microcny});
-          $persistentStore.write(JSON.stringify(readSettlements().filter(x=>x.value.id!==entry.value.id)),settlementKey);
+          if ($persistentStore.read(indexKey)) {
+            if ($persistentStore.write(null,receiptKey(entry.value.id))) updateView(entry.value.id,false);
+          } else {
+            const list=readSettlements();
+            if (list) $persistentStore.write(JSON.stringify(list.filter(x=>x.value.id!==entry.value.id)),settlementKey);
+          }
         } catch (_) {}
       }
       done();
@@ -62,11 +125,27 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
   }
   function settleLater(value) {
     const entry={at:Date.now(),trace,selftest:manual,value};
-    try { $persistentStore.write(JSON.stringify(readSettlements().concat(entry).slice(-96)),settlementKey); } catch (_) {}
+    // Do not evict an older unacknowledged receipt. A rejected write never
+    // releases a liability. Try sending this receipt immediately regardless.
+    try {
+      const item=receiptKey(value.id),raw=JSON.stringify(entry);
+      if (!$persistentStore.write(raw,item)||$persistentStore.read(item)!==raw||!updateView(value.id,true))
+        throw Error("receipt not persisted");
+    } catch (_) { publishable=false;console.log("YT settlement not persisted"); }
     sendSettlement(entry,()=>{});
   }
   function tick() {
-    const list=cloudEnabled?readSettlements().slice(0,4):[];
+    const saved=cloudEnabled?readSettlements():null;
+    const backlog=saved||[];
+    try { if (saved && $persistentStore.read(indexKey)) writeView(saved.map(x=>x.value.id)); } catch (_) {}
+    // Cursor changes affect fairness only. No receipt is dropped by rotation.
+    let offset=0;
+    try {
+      const cursor=$persistentStore.read(settlementKey+".cursor");
+      offset=Math.max(0,backlog.findIndex(x=>x.value.id===cursor));
+      if (backlog.length>4) $persistentStore.write(backlog[(offset+4)%backlog.length].value.id,settlementKey+".cursor");
+    } catch (_) {}
+    const list=backlog.slice(offset).concat(backlog.slice(0,offset)).slice(0,4);
     let pending=list.length+1;
     const done=()=>{if (--pending===0) end();};
     for (const entry of list) sendSettlement(entry,done);
@@ -111,8 +190,11 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     if (!telemetry || !events.length) return false;
     try {
       const queue = outbox(), unsent=events.slice();
-      while (unsent.length)
-        queue.push({id:randomID(),at:Date.now(),attempts:0,events:unsent.splice(0,8)});
+      while (unsent.length) {
+        const part=unsent.splice(0,8);
+        while (part.length>1 && JSON.stringify(part).length>3900) unsent.unshift(part.pop());
+        queue.push({id:randomID(),at:Date.now(),attempts:0,events:part});
+      }
       return !!$persistentStore.write(JSON.stringify(queue.slice(-32)),telemetryKey);
     } catch (_) { return false; }
   }
@@ -203,10 +285,11 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
     telemetryToken=typeof config.telemetryToken==="string"?config.telemetryToken.trim():"";
     cloudEnabled=/^[a-f0-9]{64}$/.test(telemetryToken);
     telemetry=cloudEnabled && (config.telemetry===true || config.telemetry==="true");
+    if (manualEntry || config.engine==="deepseek" || config.engine==="ai-strict") takeSnapshot();
     if (manualEntry) return selfTest();
     if (typeof $request === "undefined" || !$request) return tick();
     started=Date.now();
-    deadline=started+5500;
+    deadline=started+TIME.response;
     const url = $request.url;
     if (!/^https:\/\/www\.youtube\.com\/api\/timedtext\?/.test(url) ||
         $request.method !== "GET") return end();
@@ -237,7 +320,6 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
       if (response) {
         const status = Number(response.status);
         console.log("YT captions tlang=" + Number(translated) + " HTTP=" + (status || 0));
-        if (translated) $persistentStore.write(status === 429 ? String(Date.now()) : null, gate);
       }
       return end();
     }
@@ -273,10 +355,11 @@ const attrRegex = /\s+([^\s=]+)="([^"]*)"/g;
           /^(?:zh|zh-CN|zh-Hans|zh-SG)$/i.test(sourceLang)) return end();
       token = {sourceLang, targetLang:"zh-CN", expiresAt:Infinity};
     }
-    if (token.expiresAt < Date.now() || status !== 200 ||
-        typeof response.body !== "string" || !/<timedtext\b/.test(response.body) ||
-        !/<\/timedtext>\s*$/.test(response.body) ||
-        response.body.length > 2000000) return end();
+    if (Object.keys($request.headers||{}).some(k=>k.toLowerCase()==="range") ||
+        token.expiresAt < Date.now() || status!==200 || typeof response.body!=="string" ||
+        response.body.length>2000000 ||
+        Object.keys(response.headers||{}).some(k=>k.toLowerCase()==="content-range") ||
+        !wellFormedTimedText(response.body)) return end();
     if (token.trace && /^[a-f0-9]{32}$/.test(token.trace)) {
       trace = token.trace;
       diagnostics[0].trace=trace;
@@ -370,15 +453,54 @@ function parseAttrs(attrs) {
   attrRegex.lastIndex = 0;
 
   while ((match = attrRegex.exec(attrs || "")) !== null) {
-    values[match[1]] = match[2];
+    values[match[1]] = match[2] ?? match[3];
   }
 
   return values;
 }
 
+// A structural guard for srv3; unfamiliar XML is forwarded unchanged.
+function wellFormedTimedText(xml) {
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(xml)) return false;
+  if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/.test(xml)) return false;
+  const tags=/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<\!\[CDATA\[[\s\S]*?\]\]>|<\/?[A-Za-z_:][\w.:-]*(?:\s+[A-Za-z_:][\w.:-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*\s*\/?>/g;
+  const stack=[];
+  let pos=0, root=false, match;
+  while ((match=tags.exec(xml))!==null) {
+    const text=xml.slice(pos,match.index);
+    if (text.includes("<") || (!stack.length && text.trim())) return false;
+    const tag=match[0];
+    pos=tags.lastIndex;
+    if (tag.startsWith("<!--") || tag.startsWith("<?")) continue;
+    if (tag.startsWith("<!")) {
+      if (!stack.length) return false;
+      continue;
+    }
+    const name=/^<\/?([\w.:-]+)/.exec(tag)[1];
+    if (tag.startsWith("</")) {
+      if (stack.pop()!==name) return false;
+    } else {
+      const names=new Set();
+      const attributes=/\s+([A-Za-z_:][\w.:-]*)\s*=\s*(?:"[^"]*"|'[^']*')/g;
+      let attr;
+      while ((attr=attributes.exec(tag))!==null) {
+        if (names.has(attr[1])) return false;
+        names.add(attr[1]);
+      }
+      if (!stack.length) {
+        if (root || name!=="timedtext" || tag.endsWith("/>")) return false;
+        root=true;
+      }
+      if (!tag.endsWith("/>")) stack.push(name);
+      if (stack.length>64) return false;
+    }
+  }
+  return root && stack.length===0 && !xml.slice(pos).trim();
+}
+
 function normalizeHeaders(headers) {
   for (const name of Object.keys(headers)) {
-    if (/^(?:content-(?:encoding|type|length|md5|digest)|transfer-encoding|digest|etag|cache-control)$/i.test(name))
+    if (/^(?:content-(?:encoding|type|length|md5|digest)|transfer-encoding|digest|etag|cache-control|trailer|content-range|accept-ranges|last-modified)$/i.test(name))
       delete headers[name];
   }
   headers["Content-Encoding"] = "identity";
@@ -432,6 +554,10 @@ function batches(groups, ai) {
       jobs.push(job); job=[]; count=bytes=0;
     }
     if (cost > 12000) continue;
+    if (ai && group.length>24) {
+      for (let i=0;i<group.length;i+=24) jobs.push([group.slice(i,i+24)]);
+      continue;
+    }
     job.push(group); bytes+=cost; count+=group.length;
   }
   if (job.length) jobs.push(job);
@@ -439,15 +565,16 @@ function batches(groups, ai) {
 }
 
 function validate(items, values, secret) {
-  if (!Array.isArray(values) || values.length !== items.length) return null;
+  if (!Array.isArray(values)) return null;
+  const expected = new Set(items.map(r=>r.id));
   const byId = new Map();
   for (const v of values) {
-    if (!v || !Number.isInteger(v.id) || byId.has(v.id) || typeof v.text !== "string" ||
+    if (!v || !Number.isInteger(v.id) || !expected.has(v.id) || byId.has(v.id) || typeof v.text !== "string" ||
         !v.text.trim() || /[\x00-\x08\x0b-\x1f]|@@YT/i.test(v.text) ||
         (secret && v.text.includes(secret))) return null;
     byId.set(v.id,v.text.trim().replace(/\s+/g," "));
   }
-  return items.every(r=>byId.has(r.id)) ? items.map(r=>byId.get(r.id)) : null;
+  return byId.size ? items.map(r=>byId.get(r.id)||null) : null;
 }
 
 function googleRedirect(headers, origin) {
@@ -456,6 +583,8 @@ function googleRedirect(headers, origin) {
   if (typeof value!=="string" || !value.trim())
     return {redirect_host:"missing",redirect_path:"missing",redirect_kind:"missing"};
   const location=value.trim();
+  if (/^http:/i.test(location) || /[\\\s]/.test(location))
+    return {redirect_host:"other",redirect_path:"other",redirect_kind:"other"};
   const absolute=/^(?:https?:)?\/\/([a-z0-9.-]+)(?::443)?(?=[/?#]|$)([^?#]*)/i.exec(location);
   const relative=!location.startsWith("//") && location.startsWith("/");
   const host=absolute ? absolute[1].toLowerCase() : relative ? origin : "";
@@ -500,43 +629,50 @@ function google(groups, source, timeout, done) {
           }
         } catch (_) {}
       }
-      const reason=result?"none":expired?"timeout":err?networkReason(err):status===200?"parse":
+      const count=result ? result.filter(Boolean).length : 0;
+      const reason=result?(count===items.length?"none":"partial"):expired?"timeout":err?networkReason(err):status===200?"parse":
         status===429?"rate_limit":"http";
       const redirect=status>=300&&status<400&&status!==304?googleRedirect(res.headers,origin):{};
-      record("batch",{requested:"google",actual:"google",status,reason,method:get?"get":"post",
+      record("batch",{requested:"google",actual:"google",status,reason,cues:items.length,translated:count,method:get?"get":"post",
         endpoint:origin,elapsed_ms:Date.now()-sentAt,...redirect});
-      // Restore the known client and POST body. One bounded GET stays on this same origin.
-      if (!result && !get && !expired && body.length<=5000 && Date.now()+150<until &&
-          !["verification","consent","login"].includes(redirect.redirect_kind) &&
-          (status===302 || !(status>=300 && status<500))) return request(true);
+      // Never follow Location. Only allow the canonical same-origin path.
+      if (!get && !err && !expired && status===302 && body.length<=5000 &&
+          redirect.redirect_host===origin && redirect.redirect_kind==="translation" &&
+          Date.now()+150<until) return request(true);
       done(result,reason);
     });
   }
   request(false);
 }
 
-function reserveDeepSeek(model, input, output, timeout, done) {
+function reserveDeepSeek(jobs, occupied, timeout, done) {
   if (!cloudEnabled) {
-    if (manual) record("budget",{status:0,reason:"config"});
-    return done(null,"budget_unavailable");
+    record("budget",{status:0,reason:"config"});
+    return done(false,"budget_unavailable");
   }
-  const id=randomID(), began=Date.now();
-  cloudPost("/v1/budget/reserve",{id,model,input,output},timeout,(err,res,data)=>{
+  const began=Date.now(), grouped=jobs.length>1;
+  const route=grouped?"/v1/budget/reserve-group":"/v1/budget/reserve";
+  const payload=Object.assign({},grouped?{jobs}:jobs[0],{previous:owner||predecessor,occupied});
+  cloudPost(route,payload,timeout,(err,res,data)=>{
     if (finished) return;
     let reply;
     try { reply=JSON.parse(data || "{}"); } catch (_) { reply={}; }
     if (Number.isInteger(reply.remaining_microcny)) remaining=reply.remaining_microcny;
     const status=Number(res && res.status)||0;
-    record("budget",{status,elapsed_ms:Date.now()-began,reason:status===200 && Number.isInteger(reply.reserved_microcny)?"none":
-      status===429?"budget_hour":status===401||status===403?"auth":status?"http":networkReason(err)});
-    if (status===429) return done(null,"budget_hour");
-    if (err || Number(res && res.status)!==200 || !Number.isInteger(reply.reserved_microcny))
-      return done(null,"budget_unavailable");
-    try { done(id); } catch (_) { fail(); }
+    let granted=!err && status===200 && reply.owner===jobs[0].id && Number.isInteger(reply.reserved_microcny) &&
+      JSON.stringify(reply.reserved_ids)===JSON.stringify(jobs.map(job=>job.id));
+    if (granted) {
+      owner=reply.owner;
+      if (!claimSlots(jobs)) { publishable=false;granted=false; }
+    }
+    const reason=granted?"none":status===429?"budget_hour":
+      status===401||status===403?"auth":status?"http":networkReason(err);
+    record("budget",{status,elapsed_ms:Date.now()-began,reason,batches:jobs.length});
+    try { done(granted,status===429?"budget_hour":"budget_unavailable"); } catch (_) { fail(); }
   });
 }
 
-function deepseek(cfg,groups,rows,timeout,done) {
+function prepareDeepSeek(cfg,groups,rows) {
   const items = [].concat(...groups);
   const start = items[0].pos, stop = items[items.length-1].pos+1;
   const cue = r=>({id:r.id,text:r.text});
@@ -550,21 +686,44 @@ function deepseek(cfg,groups,rows,timeout,done) {
   if (/^deepseek-(flash$|v4-)/.test(cfg.model)) payload.thinking={type:"disabled"};
   payload.max_tokens=Math.min(4096, Math.max(128, items.length*65));
   const body=JSON.stringify(payload);
-  if (cfg.base!=="https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model))
-    return done(null,"budget_unsupported_model");
-  const until=Date.now()+timeout;
-  const budgetTimeout=Math.min(manual?3000:2100,Math.max(1,timeout-500));
-  reserveDeepSeek(cfg.model,body.length*3+256,payload.max_tokens,budgetTimeout,(id,reason)=>{
-    if (!id) {
-      record("api",{requested:"deepseek",actual:"original",reason,model:cfg.model});
-      return done(null,reason);
-    }
-    if (Date.now()>=until) return done(null,"timeout");
+  return {items,body,state:"unsent",reservation:{id:randomID(),model:cfg.model,input:body.length*3+256,output:payload.max_tokens}};
+}
+
+function deepseekWave(cfg, jobs, rows, until, complete) {
+  if (cfg.base!== "https://api.deepseek.com" || !["deepseek-flash","deepseek-v4-flash"].includes(cfg.model)) {
+    jobs.forEach((_,i)=>complete(i,null,"budget_unsupported_model","unsent"));
+    return;
+  }
+  const backlog=readSettlements();
+  if (!backlog || backlog.length+jobs.length>256 || Date.now()>=until) {
+    jobs.forEach((_,i)=>complete(i,null,"budget_unavailable","unsent"));
+    return;
+  }
+  const prepared=jobs.map(job=>prepareDeepSeek(cfg,job,rows));
+  const budgetTimeout=Math.min(manual?3000:2100,Math.max(1,until-Date.now()-500));
+  reserveDeepSeek(prepared.map(job=>job.reservation),backlog.length,budgetTimeout,(granted,reason)=>{
+    prepared.forEach((job,i)=>{
+      if (!granted || Date.now()>=until) complete(i,null,granted?"timeout":reason,job.state);
+      else executeDeepSeek(cfg,job,until,(values,error)=>complete(i,values,error,job.state));
+    });
+  });
+}
+
+function deepseek(cfg,groups,rows,timeout,done) {
+  deepseekWave(cfg,[groups],rows,Date.now()+timeout,(_,values,reason)=>done(values,reason));
+}
+
+function executeDeepSeek(cfg,job,until,done) {
+  const {items,body,reservation:{id}}=job;
     record("api",{requested:"deepseek",actual:"deepseek",reason:"none",model:cfg.model});
   const sentAt=Date.now();
+  // Treat even a synchronous transport exception conservatively after handoff.
+  job.state="dispatched_unknown";
   send("post",{url:cfg.base+"/chat/completions",timeout:Math.max(1,until-Date.now()),
     headers:{"Content-Type":"application/json",Authorization:"Bearer "+cfg.key},
     body},(err,res,data,deadline)=>{
+      // HTTP confirmation is independent of whether a usage receipt is available.
+      if (!err && Number(res && res.status)>=100) job.state="confirmed";
       let result = null, usage = {}, providerModel;
       if (!err && Number(res && res.status)===200) {
         try {
@@ -577,8 +736,9 @@ function deepseek(cfg,groups,rows,timeout,done) {
             result = validate(items,JSON.parse(choice.message.content).translations,cfg.key);
         } catch (_) {}
       }
+      const count=result ? result.filter(Boolean).length : 0;
       const detail = {requested:"deepseek",actual:"deepseek",status:Number(res && res.status)||0,
-        reason:result?"none":deadline?"timeout":err?"transport":Number(res && res.status)===200?"parse":
+        reason:result?(count===items.length?"none":"partial"):deadline?"timeout":err?"transport":Number(res && res.status)===200?"parse":
           [401,403].includes(Number(res && res.status))?"auth":Number(res && res.status)===429?"rate_limit":"http"};
       detail.elapsed_ms=Date.now()-sentAt;
       if (providerModel) detail.provider_model=providerModel;
@@ -590,15 +750,18 @@ function deepseek(cfg,groups,rows,timeout,done) {
       }
       if (cfg.base==="https://api.deepseek.com" &&
           ["deepseek-flash","deepseek-v4-flash"].includes(cfg.model) &&
-          Number.isInteger(detail.prompt_tokens) && Number.isInteger(detail.completion_tokens) &&
+          Number.isInteger(detail.prompt_tokens) && detail.prompt_tokens>0 && Number.isInteger(detail.completion_tokens) &&
           (detail.cached_tokens===undefined || detail.cached_tokens<=detail.prompt_tokens)) {
         const cached = detail.cached_tokens ?? 0;
         settleLater({id,model:cfg.model,input:detail.prompt_tokens,cached,output:detail.completion_tokens});
       }
+      detail.cues=items.length;
+      detail.translated=count;
+      if (!result || !Number.isInteger(detail.prompt_tokens) || !Number.isInteger(detail.completion_tokens))
+        publishable=false;
       record("batch", detail);
       done(result, detail.reason);
     });
-  });
 }
 
 // Collapse verified cumulative append updates only; ambiguous windows and offsets keep their original cues.
@@ -616,10 +779,10 @@ function collapseRollup(rows, extended) {
       const incomplete=!/[.!?。！？…]["'”’]*$/.test(prev.text);
       let combined="";
       if (overlap && (row.append || row.timed || prev.timed)) {
-        if (prev.text===row.text) combined=prev.text;
+        if (prev.text===row.text && row.start===prev.anchor) combined=prev.text;
         if (incomplete && row.text.startsWith(prev.text+" ") && (row.append || before.length>=2))
           combined=row.text;
-        for (let n=Math.min(before.length,after.length); !combined&&incomplete&&n>=2; n--) {
+        for (let n=Math.min(before.length,after.length); !combined&&incomplete&&prev.text!==row.text&&n>=2; n--) {
           if (before.slice(-n).join(" ")===after.slice(0,n).join(" "))
             combined=before.concat(after.slice(n)).join(" ");
         }
@@ -635,6 +798,7 @@ function collapseRollup(rows, extended) {
         prev.end=row.end;
         prev.lastId=row.id;
         prev.timed=row.timed;
+        prev.offset=row.offset;
         continue;
       }
     }
@@ -642,6 +806,13 @@ function collapseRollup(rows, extended) {
   }
   segments.forEach((row,index)=>{row.pos=index;});
   return segments;
+}
+
+function timedPrefix(original,duration) {
+  if (!(duration>0)) return "";
+  return original.replace(/^(<p\b[^>]*?)\sd=["']\d+["']/, '$1 d="'+duration+'"')
+    .replace(/<s\b([^>]*)>[\s\S]*?<\/s>/g,(span,attrs)=>
+      +parseAttrs(attrs).t>=duration ? "" : span);
 }
 
 function render(xml, rows, opt) {
@@ -671,7 +842,7 @@ function render(xml, rows, opt) {
     if (prefixes.has(cueId)) {
       const time = parseAttrs(attrs);
       const duration = Math.min(+time.d, prefixes.get(cueId)-Number(time.t));
-      return duration<=0 ? "" : original.replace(/^(<p\b[^>]*?)\sd="\d+"/, '$1 d="'+duration+'"');
+      return timedPrefix(original,duration);
     }
     const r=map.get(cueId);
     if (!r || !r.translation) return original;
@@ -683,12 +854,22 @@ function render(xml, rows, opt) {
       const first=reverse?b:a, last=reverse?a:b;
       content=en?span(reverse?zh:en,first+br)+span(reverse?en:zh,last):span("",first+br+last);
     }
-    if (r.lastId > r.id) attrs=attrs.replace(/\sa="1"/,"");
+    // Preserve karaoke until the last timed word. Never project a complete
+    // reconstructed sentence onto the earlier partial window.
+    let prefix="";
+    if (r.offset>0 && r.anchor!==undefined) {
+      const time=parseAttrs(attrs);
+      if (!/^\d+$/.test(time.t) || !/^\d+$/.test(time.d)) return original;
+      prefix=timedPrefix(original,r.offset);
+      attrs=attrs.replace(/\st=["']\d+["']/, ' t="'+(+time.t+r.offset)+'"')
+        .replace(/\sd=["']\d+["']/, ' d="'+(+time.d-r.offset)+'"');
+    }
+    if (r.lastId > r.id || prefix) attrs=attrs.replace(/\sa=["']1["']/,"");
     if (en && opt.styleDiagnostic===true) {
       const pen = cueId%2 ? zh : en;
       attrs=attrs.replace(/\sp=["'][^"']*["']/,"")+pen;
     }
-    return "<p"+attrs+">"+content+"</p>";
+    return prefix+"<p"+attrs+">"+content+"</p>";
   });
 }
 function translate(opt, token) {
@@ -697,11 +878,20 @@ function translate(opt, token) {
   let id=0;
   xml.replace(/<p\b(?![^>]*\/>)([^>]*?)>([\s\S]*?)<\/p>/g,(original,attrs,inner)=>{
     const a=parseAttrs(attrs), text=extractText(inner).replace(/&#(?:10|x0*a);/gi," ").trim();
-    if (text && !/@@YT/i.test(text)) rows.push({id,pos:rows.length,text,start:+a.t,end:+a.t + +a.d, append:a.a==="1", timed:/<s\b[^>]*\st=["']\d+["']/.test(inner), window:a.w});
+    let offset=0;
+    inner.replace(/<s\b([^>]*)>/g,(_,attrs)=>{
+      const t=parseAttrs(attrs).t;
+      if (t!==undefined) offset=/^\d+$/.test(t) && +t>=offset ? +t : NaN;
+      return _;
+    });
+    if (text && !/@@YT/i.test(text)) rows.push({id,offset,pos:rows.length,text,start:+a.t,end:+a.t + +a.d, append:a.a==="1", timed:/<s\b[^>]*\st=["']\d+["']/.test(inner), window:a.w});
     id++;
     return original;
   });
   if (!rows.length) return end();
+  // Invalid word offsets cannot safely anchor a translated interval.
+  if (rows.some(r=>!Number.isSafeInteger(r.offset) || (r.offset>0 &&
+      (!Number.isFinite(r.end) || r.offset>=r.end-r.start)))) return end();
   const originalCount=rows.length;
   const appendEvents=rows.filter(r=>r.append).length;
   const timedEvents=rows.filter(r=>r.timed).length;
@@ -732,40 +922,92 @@ function translate(opt, token) {
   }
   const context=opt.context!==false;
   const groups=groupCues(rows,context);
-  const fingerprint=JSON.stringify([algorithm,token.sourceLang,token.targetLang,context,rebuilt?(opt.asrRebuild===true?"rollup-extended-1":"rollup-safe-1"):false,ai?[cfg.base,cfg.model]:null,xml]);
-  const key="yt.loon.v3.cache."+hashString(fingerprint);
+  // Translation cache is independent of XML styling/serialization, but
+  // includes every cue's ID, timing and text and exact context grouping.
+  const semanticRows=rows.map(r=>[r.id,r.lastId??r.id,r.start,r.end,r.text,r.window??null,!!r.append,!!r.timed]);
+  const fingerprint=JSON.stringify([algorithm,"semantic-1",token.sourceLang,token.targetLang,context,rebuilt?(opt.asrRebuild===true?"rollup-extended-1":"rollup-safe-1"):false,ai?[cfg.base,cfg.model]:null,semanticRows,groups.map(g=>g.map(r=>r.id))]);
+  const key="yt.loon.v3.cache."+hashString(fingerprint)+"."+hashString("context:"+fingerprint);
   let cache={until:Date.now()+604800000,items:{}};
   try {
     const saved=JSON.parse($persistentStore.read(key)||"null");
     if (saved && saved.until>Date.now() && saved.items) cache=saved;
   } catch (_) {}
   const cacheEngine=ai?"deepseek":"google";
+  // In ordinary DeepSeek mode preserve Google fallback separately, never
+  // read or write this cache from Strict. Prefer validated DeepSeek results.
+  const fallbackKey=key+".fallback-google";
+  const fallbackCacheEnabled=ai&&!strict;
+  let fallbackCache={until:Date.now()+604800000,items:{}};
+  if(fallbackCacheEnabled) try {
+    const saved=JSON.parse($persistentStore.read(fallbackKey)||"null");
+    if(saved&&saved.until>Date.now()&&saved.items) fallbackCache=saved;
+  } catch (_) {}
+  const fallbackAdditions={};
+  let googleCached=0;
   for (const r of rows) {
     const v=cache.items[r.id];
-    // Legacy entries already use engine/model-specific keys and exclude Google fallback.
-    if (v && (!v.engine || v.engine===cacheEngine) &&
-        v.source===hashString(r.text) && typeof v.text==="string") r.translation=v.text;
+    // Require an explicit matching engine, including in Strict mode.
+    if (v && v.engine===cacheEngine &&
+        v.source===hashString(r.text) && typeof v.text==="string" && v.text.trim() &&
+        !/[\x00-\x1f]|@@YT/i.test(v.text)) r.translation=v.text;
+    else if(fallbackCacheEnabled) {
+      const g=fallbackCache.items[r.id];
+      if(g&&g.engine==="google"&&g.source===hashString(r.text)&&typeof g.text==="string"&&g.text.trim()&&!/[\x00-\x1f]|@@YT/i.test(g.text)) {
+        r.translation=g.text;
+        googleCached++;
+      }
+    }
   }
   const cacheHits=rows.filter(r=>r.translation).length;
+  const additions={};
   const pending=groups.map(g=>g.filter(r=>!r.translation)).filter(g=>g.length);
   let queue=batches(pending,ai).slice(0,ai?100:24);
-  let active=0, useAI=ai, closed=false, dirty=false, calls=0, aiCount=0, googleCount=0;
+  let active=0, paidActive=0, closed=false, dirty=false, calls=0, aiCount=0, googleCount=0;
   let lastFailure=opt.engine==="deepseek"&&!ai?"config":"none";
   const began=started;
-  const aiDeadline=began+(strict?4500:3100);
-  const aiParallel=rebuild?3:2;
+  const aiDeadline=began+(strict?TIME.strict:TIME.ai);
+  // Four is the ledger's atomic group limit. Only scale long Strict manual tracks.
+  let minWaveTime=TIME.minAIStart;
+  const aiParallel=rebuild?3:strict && queue.length>4?4:2;
   function flush() {
     if (closed || finished) return;
     closed=true;
     if (dirty) {
-      try { $persistentStore.write(JSON.stringify(cache),key); } catch (_) {}
+      try {
+        const latest=JSON.parse($persistentStore.read(key)||"null");
+        if (latest && latest.until>Date.now() && latest.items)
+          cache.items=Object.assign({},latest.items,additions);
+        if ($persistentStore.write(JSON.stringify(cache),key)) {
+          const readback=JSON.parse($persistentStore.read(key)||"null");
+          if (Object.keys(additions).some(id=>!readback || !readback.items ||
+              !readback.items[id] || readback.items[id].text!==additions[id].text)) publishable=false;
+        } else publishable=false;
+      } catch (_) { publishable=false; }
+    }
+    if(fallbackCacheEnabled&&Object.keys(fallbackAdditions).length) {
+      try {
+        const latest=JSON.parse($persistentStore.read(fallbackKey)||"null");
+        if(latest&&latest.until>Date.now()&&latest.items)
+          fallbackCache.items=Object.assign({},latest.items,fallbackAdditions);
+        $persistentStore.write(JSON.stringify(fallbackCache),fallbackKey);
+      } catch (_) {}
+    }
+    if (owner && publishable && !active && dirty && Date.now()<deadline) {
+      try { $persistentStore.write(JSON.stringify({id:owner,until:Date.now()+8000}),handoffKey); } catch (_) {}
     }
     const count=rows.filter(r=>r.translation).length;
     console.log("YT captions: translated="+count+"/"+rows.length+" batches="+calls+" ai="+aiCount+" google="+googleCount);
     const useOutput = count>0 && Date.now()<deadline;
-    const output = useOutput ? render(xml,rows,opt) : "";
+    let output = useOutput ? render(xml,rows,opt) : "";
+    if (output && !wellFormedTimedText(output)) {
+      output="";
+      lastFailure="parse";
+    }
     record("caption",{requested:(strict || opt.engine==="deepseek")?"deepseek":"google",
-      actual:!output?"original":aiCount?"deepseek":googleCount?"google":count?"cache":"original",
+      // Existing collector does not accept a "mixed" enum. Do not mislabel
+      // the entire track as AI. Per-batch counts remain attributable.
+      actual:!output?"original":(googleCount||googleCached)&&(aiCount||(ai&&cacheHits>googleCached))?undefined:
+        aiCount?"deepseek":(googleCount||googleCached)?"google":count?"cache":"original",
       reason:lastFailure!=="none"?lastFailure:count===rows.length?"none":"timeout", elapsed_ms:Date.now()-began,
       batches:calls,cues:rows.length,translated:count,failed:rows.length-count,cache_hits:cacheHits,
       style:opt.style!==false, pen_refs:(output.match(/<s ac="0" p="/g)||[]).length,
@@ -778,47 +1020,83 @@ function translate(opt, token) {
     headers["Cache-Control"]="no-store";
     end({headers,body:output});
   }
-  function fallback(job) {
-    useAI=false;
-    queue=batches(job.concat([].concat(...queue)),false).slice(0,24);
-  }
+  // Ordinary mode reserves one prefix. The rest is owned only by Google.
+  // Strict may schedule additional paid waves and never enters the Google path.
+  const front=ai && !strict ? queue.splice(0,aiParallel) : [];
+  if (front.length) queue=batches([].concat(...queue),false).slice(0,24);
   function pump() {
     if (closed || finished) return;
-    if (Date.now()>=deadline-100) return flush();
-    if (useAI && Date.now()>=aiDeadline-1450) {
-      if (strict) queue=[];
-      else if (!active || Date.now()>=aiDeadline) fallback([]);
-    }
-    while (queue.length && active<(useAI?aiParallel:4) &&
-        (!useAI || !calls || Date.now()<aiDeadline-1450) && !closed && calls<32) {
-      const job=queue.shift(), isAI=useAI;
-      active++; calls++;
-      const complete=(values,reason)=>{
-        if (closed || finished) return;
-        active--;
-        if (!values) lastFailure=reason||"transport";
-        if (!values && isAI) {
-          if (!strict) console.log("YT captions: AI fallback to Google");
-          if (!strict) fallback(job);
-          else if (/^(?:budget|auth)/.test(reason||"")) queue=[];
-        } else if (values) {
-          if (isAI) aiCount+=values.length; else googleCount+=values.length;
-          [].concat(...job).forEach((r,i)=>{
-            r.translation=values[i];
-            if (!ai || isAI) {
-              cache.items[r.id]={source:hashString(r.text),text:values[i],engine:isAI?"deepseek":"google"};
-              dirty=true;
-            }
-          });
+    if (Date.now()>=deadline-TIME.replyMargin) return flush();
+    if (strict && Date.now()>=aiDeadline-minWaveTime) queue=[];
+    if (strict && queue.length && !active && calls<32) {
+      const wave=queue.splice(0,Math.min(aiParallel,32-calls));
+      active+=wave.length;
+      calls+=wave.length;
+      const waveStart=Date.now();
+      let first=true;
+      deepseekWave(cfg,wave,rows,aiDeadline,(index,values,reason,state)=>{
+        if (values && first && queue.length>=aiParallel) {
+          first=false;
+          minWaveTime=Math.max(TIME.minAIStart,Date.now()-waveStart);
         }
-        pump();
-      };
-      if (isAI) deepseek(cfg,job,rows,Math.max(1,aiDeadline-Date.now()),complete);
-      else google(job,token.sourceLang,Math.min(4000,Math.max(1,deadline-150-Date.now())),complete);
+        complete(wave[index],true,values,reason,state);
+      });
+      return;
+    }
+    while (!strict && queue.length && active-paidActive<4 && !closed && calls<32 &&
+           Date.now()<deadline-TIME.replyMargin-50) {
+      const job=queue.shift();
+      active++;
+      calls++;
+      google(job,token.sourceLang,Math.min(TIME.google,deadline-TIME.replyMargin-50-Date.now()),
+        (values,reason)=>complete(job,false,values,reason));
     }
     if (!active) flush();
   }
-  setTimeout(()=>{try {flush();} catch (_) {fail();}},Math.max(1,deadline-100-Date.now()));
+  function complete(job,isAI,values,reason,state) {
+    if (closed || finished) return;
+    active--;
+    if (isAI && !strict) paidActive--;
+    // A 200 response can omit markers. Retry only its missing Google cues in
+    // smaller batches while the original response still has time to finish.
+    if (!isAI && !job.retry && (reason==="parse" || reason==="partial") &&
+        Date.now()<deadline-TIME.replyMargin-700) {
+      const missing=[].concat(...job).filter((r,i)=>!values || !values[i]);
+      const retry=[];
+      for (let i=0;i<missing.length;i+=25) {
+        const piece=missing.slice(i,i+25).map(r=>[r]);
+        piece.retry=true;
+        retry.push(piece);
+      }
+      queue.unshift(...retry);
+    }
+    if (!values) {
+      lastFailure=reason||"transport";
+      if (isAI) {
+        if (!strict && state==="unsent") queue.unshift(job);
+        if (strict && /^(?:budget|auth)/.test(reason||"")) queue=[];
+      }
+    } else {
+      const count=values.filter(Boolean).length;
+      if (isAI) aiCount+=count; else googleCount+=count;
+      [].concat(...job).forEach((r,i)=>{
+        if (!values[i]) return;
+        r.translation=values[i];
+        if (!ai || isAI) {
+          cache.items[r.id]=additions[r.id]={source:hashString(r.text),text:values[i],engine:isAI?"deepseek":"google"};
+          dirty=true;
+        } else if(fallbackCacheEnabled) {
+          fallbackCache.items[r.id]=fallbackAdditions[r.id]={source:hashString(r.text),text:values[i],engine:"google"};
+        }
+      });
+    }
+    pump();
+  }
+  setTimeout(()=>{try {flush();} catch (_) {fail();}},Math.max(1,deadline-TIME.replyMargin-Date.now()));
+  if (front.length) {
+    active=paidActive=calls=front.length;
+    deepseekWave(cfg,front,rows,aiDeadline,(i,v,why,state)=>complete(front[i],true,v,why,state));
+  }
   pump();
 }
 })();

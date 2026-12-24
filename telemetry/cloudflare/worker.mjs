@@ -9,7 +9,7 @@ function reply(status) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const budget = ["/v1/budget/reserve", "/v1/budget/settle"].includes(url.pathname);
+    const budget = ["/v1/budget/reserve", "/v1/budget/reserve-group", "/v1/budget/settle", "/v1/budget/status"].includes(url.pathname);
     if (request.method !== "POST" || (!budget && url.pathname !== path) || url.search) return reply(404);
 
     const token = request.headers.get("Authorization") || "";
