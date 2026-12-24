@@ -1,6 +1,6 @@
 #!name = YouTube 字幕诊断与翻译 V3 实验版
-#!desc = V3.0.13 · 后台补发每分钟一次 · 2026-12-24 18:19 北京时间 | 默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
-#!version = 3.0.13.1
+#!desc = V3.0.14 · 2026-12-25 07:02 北京时间 | 按需补发，不再全天轮询。默认双语翻译当前字幕轨，observe 仅记录状态。字幕发送至所选服务，失败转 Google。密钥只在本机填写。禁用插件即可回滚。
+#!version = 3.0.14
 #!system = iOS
 
 [Argument]
@@ -23,12 +23,10 @@ telemetryLevel = select,"detail","summary",type=string,tag=遥测等级
 telemetryToken = input,"",type=string,tag=本地遥测写入凭证
 
 [Script]
-request if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/de36a0f3380c32967276f72ba3f259cd2f11799f/yt.js", {${mode}, ${autoTranslate}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with timeout=3, tag="YT字幕请求"
-response if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/de36a0f3380c32967276f72ba3f259cd2f11799f/yt.js", {${mode}, ${engine}, ${context}, ${base}, ${model}, ${apiKey}, ${style}, ${size}, ${order}, ${autoTranslate}, ${autoCC}, ${asrRebuild}, ${styleDiagnostic}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with requires_body=true, timeout=12, tag="YT字幕响应"
+request if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/e50468fcfc31c20903a5d1aee6ffb565b95303e6/yt.js", {${mode}, ${autoTranslate}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with timeout=3, tag="YT字幕请求"
+response if ${url} ~= /^https:\/\/www\.youtube\.com\/api\/timedtext\?/ then script("https://raw.githubusercontent.com/der035/Loon-/e50468fcfc31c20903a5d1aee6ffb565b95303e6/yt.js", {${mode}, ${engine}, ${context}, ${base}, ${model}, ${apiKey}, ${style}, ${size}, ${order}, ${autoTranslate}, ${autoCC}, ${asrRebuild}, ${styleDiagnostic}, ${telemetry}, ${telemetryLevel}, ${telemetryToken}}) with requires_body=true, timeout=12, tag="YT字幕响应"
 
-cron "0 * * * * *" then script("https://raw.githubusercontent.com/der035/Loon-/de36a0f3380c32967276f72ba3f259cd2f11799f/yt.js", {${telemetry}, ${telemetryToken}}) with timeout=6, tag="YT遥测发送"
-
-generic then script("https://raw.githubusercontent.com/der035/Loon-/de36a0f3380c32967276f72ba3f259cd2f11799f/yt-selftest.js", {${apiKey}, ${base}, ${model}, ${telemetry}, ${telemetryToken}}) with timeout=12, tag="YT DeepSeek 自检"
+generic then script("https://raw.githubusercontent.com/der035/Loon-/e50468fcfc31c20903a5d1aee6ffb565b95303e6/yt-selftest.js", {${apiKey}, ${base}, ${model}, ${telemetry}, ${telemetryToken}}) with timeout=12, tag="YT DeepSeek 自检"
 
 [Mitm]
 hostname = www.youtube.com

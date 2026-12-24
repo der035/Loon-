@@ -50,7 +50,7 @@ def main():
         manual_path.read_text()!=js.replace("const manualEntry = false;","const manualEntry = true;")):
         parser.error("Runtime or generated self-test out of sync")
     urls=re.findall(SCRIPT_URL,config)
-    if len(urls)!=4 or len({sha for _,sha,_ in urls})!=1 or [path for _,_,path in urls].count("/yt-selftest.js")!=1:
+    if len(urls)!=3 or len({sha for _,sha,_ in urls})!=1 or [path for _,_,path in urls].count("/yt-selftest.js")!=1:
         parser.error("Expected immutable URLs pinned to the same commit")
     if not re.search(r'(?m)^generic then script\("[^"]+/yt-selftest\.js"',config):
         parser.error("Manual rule must run the explicit self-test entry point")
